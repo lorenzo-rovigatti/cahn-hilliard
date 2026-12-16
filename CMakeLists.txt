@@ -56,3 +56,5 @@ add_test(
     COMMAND pytest
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
 )
+# test the binaries of this build directory
+set_tests_properties(python_tests PROPERTIES ENVIRONMENT "CH_BUILD_DIR=${CMAKE_BINARY_DIR}")

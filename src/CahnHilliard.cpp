@@ -87,9 +87,11 @@ CahnHilliard<dims>::CahnHilliard(SimulationState<dims> &sim_state, FreeEnergyMod
 
 		std::string line;
 		int lines = 0;
+		// each line contains a row of N values (one value in 1D): N^(dims - 1) lines per species in 2D and 3D
+		const int lines_per_species = (dims == 3) ? N * N : N;
 		for(int s = 0; s < model->N_species(); s++) {
 			int OK_lines = 0;
-			while(OK_lines < N && load_from.good()) {
+			while(OK_lines < lines_per_species && load_from.good()) {
 				std::getline(load_from, line);
 				utils::trim(line);
 				auto spl = utils::split(line);
@@ -126,12 +128,12 @@ CahnHilliard<dims>::CahnHilliard(SimulationState<dims> &sim_state, FreeEnergyMod
 				lines++;
 			}
 
-			if(OK_lines != N) {
-				critical("The initial configuration file contains only {} valid lines for species {}, should be {}", OK_lines, s, N);
+			if(OK_lines != lines_per_species) {
+				critical("The initial configuration file contains only {} valid lines for species {}, should be {}", OK_lines, s, lines_per_species);
 			}
 		}
 
-		info("Initial configuration parsed: found {} lines, of which {} with data", lines, model->N_species() * N);
+		info("Initial configuration parsed: found {} lines, of which {} with data", lines, model->N_species() * lines_per_species);
 
 		load_from.close();
 	}

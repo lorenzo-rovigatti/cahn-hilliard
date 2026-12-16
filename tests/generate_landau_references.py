@@ -8,20 +8,21 @@ import sys
 from pathlib import Path
 import tempfile
 
+from helpers import BUILD_DIR
 from test_landau import SOLVERS, INTEGRATORS, ROOT, REF, run_simulation
 
 def main():
     # Ensure binary directory exists
-    if not (ROOT / "build" / "bin").exists():
-        print("Error: Build directory not found. Please run CMake configure and build first.")
-        print(f"  Expected: {ROOT / 'build' / 'bin'}")
+    if not (BUILD_DIR / "bin").exists():
+        print("Error: Build directory not found. Please run CMake configure and build first, or set CH_BUILD_DIR.")
+        print(f"  Expected: {BUILD_DIR / 'bin'}")
         sys.exit(1)
 
     # Ensure all binaries exist
     missing_bins = [name for name, path in SOLVERS.items() if not path.exists()]
     if missing_bins:
         print(f"Error: Missing binary(ies): {', '.join(missing_bins)}")
-        print(f"  Please build the project first: cd {ROOT / 'build'} && cmake --build .")
+        print(f"  Please build the project first: cd {BUILD_DIR} && cmake --build .")
         sys.exit(1)
 
     # Ensure reference directory exists

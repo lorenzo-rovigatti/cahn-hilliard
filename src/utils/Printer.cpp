@@ -146,12 +146,12 @@ void Printer<dims>::add_to_trajectory(const std::string &prefix,
 
     if(_print_vtk) {
         auto vtk_filename = (_traj_path / fmt::format("{}_{}_{}.vtk", prefix, species, time_step)).string();
-        write_vtk(vtk_filename, obs_name, _sim_state.rho, converting_factor, species, time_step);
+        write_vtk(vtk_filename, obs_name, field, converting_factor, species, time_step);
     }
     else {
         std::string filename = (_traj_path / fmt::format("{}_{}.dat", prefix, species)).string();
         std::ofstream output(filename, std::ios_base::app);
-        write_native(output, obs_name, _sim_state.rho, converting_factor, species, time_step);
+        write_native(output, obs_name, field, converting_factor, species, time_step);
         output.close();
     }
 }

@@ -5,13 +5,12 @@ from pathlib import Path
 import itertools
 import pytest
 
-ROOT = Path(__file__).resolve().parent.parent
-DATA = ROOT / "tests" / "data"
-REF  = DATA / "reference"
+from helpers import ROOT, DATA, REF, binary
 
-BIN_1D = ROOT / "build" / "bin" / "ch_1D"
-BIN_2D = ROOT / "build" / "bin" / "ch_2D"
-BIN_3D = ROOT / "build" / "bin" / "ch_3D"
+# the binaries are taken from $CH_BUILD_DIR/bin (default: <repo>/build/bin)
+BIN_1D = binary(1)
+BIN_2D = binary(2)
+BIN_3D = binary(3)
 
 SOLVERS = {
     "1D": BIN_1D,

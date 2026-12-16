@@ -13,6 +13,17 @@ Compilation requires CMake. Follow these steps to compile the code:
 
 At the end of the process the executables `ch_1D`, `ch_2D`, and `ch_3D` will be placed in the `build/bin` folder.
 
+## Tests
+
+The tests are written in Python (they need `pytest` and `numpy`) and run the compiled binaries. From the repository root, run `pytest` to test the binaries in `build/bin`, or `CH_BUILD_DIR=/path/to/build pytest` to test those of another build directory. Running `ctest` inside a build directory tests the binaries of that directory.
+
+- `tests/test_landau.py`: mass conservation and regression tests for the Landau free energy.
+- `tests/test_wertheim.py`: the chemical potential and the free energy printed by the code are compared with an independent Python implementation of the Wertheim models (`tests/wertheim_reference.py`), in 1D, 2D and 3D and with `distance_scaling_factor` different from 1. It also checks that Allen-Cahn runs relax to the analytical state with `mu = h`, that Cahn-Hilliard runs conserve the mass of each species and never increase the free energy, that `simple_wertheim` and `saleh` give the same trajectories as the equivalent `generic_wertheim` models, and compares a few runs with stored references.
+- `tests/test_integrators.py`: cross-checks between integrators (`bailo` vs `euler`, `pseudospectral_mobility` with a constant mobility vs `pseudospectral`) and input validation.
+- `tests/test_cuda.py`: each run is performed with `use_CUDA = false` and `true` and the results are compared (Landau and Wertheim models, all CUDA integrators). These tests are skipped if the binaries were compiled without CUDA support or no GPU is available. The CUDA kernels compute the chemical potential in single precision, so the tolerance is `2e-5` (`2e-4` for builds compiled with `-DCUDA_FIELD_FLOAT`); set `CH_CUDA_RTOL` to override it.
+
+The reference files used by the regression tests can be regenerated with `tests/generate_landau_references.py` and `tests/generate_wertheim_references.py`. Do it only when a change of the results is intended.
+
 ## Usage
 
 The executables run simulations in the corresponding spatial dimension and take one mandatory argument: a `TOML` file containing the simulation options.
