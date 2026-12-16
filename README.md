@@ -32,7 +32,7 @@ The sections below describe the input keys. Non-mandatory options show their def
 - `integrator` (string, optional, default: `"euler"`): integration scheme. Supported values are `euler`, `euler_mobility`, `pseudospectral`, `pseudospectral_mobility`, and `bailo`. CUDA implementations are selected automatically where available.
 - `use_CUDA` (bool, optional, default: `false`): enable CUDA-enabled integrators (when built with CUDA support).
 - `species_evolution` (string or array, optional, default: `"CH"`): evolution equation for each species. Accepted values are `"CH"` (conserved Cahn–Hilliard dynamics) and `"AC"` (non-conserved Allen–Cahn dynamics). A single value is replicated for all species; an array supplies one value per species. Allen–Cahn is currently supported only by the CPU `euler` integrator.
-- `species_AC_chemical_potential` (number or array, optional, default: `0.0`): per-species constant used by Allen–Cahn evolution. For an `AC` species, the update is `∂rho/∂t = -M (mu - species_AC_chemical_potential * rho)`. It is ignored for `CH` species.
+- `species_AC_chemical_potential` (number or array, optional, default: `0.0`): per-species constant used by Allen–Cahn evolution. For an `AC` species, the update is `∂rho/∂t = -M (mu - species_AC_chemical_potential)`, so that the species relaxes towards a state with the imposed chemical potential. The value is the dimensionless chemical potential `βμ`, including the ideal-gas term `ln(rho)` with `rho` in user units. It is ignored for `CH` species.
 - `mobility.type` (string, optional, default: `"constant"`): mobility implementation. Supported values are `constant`, `free_energy`, `regularised`, and `gel`; see [Mobility](#mobility).
 - `mobility.M` (double, optional, default: `1.0`): base mobility used by `constant`, `free_energy`, and `regularised` mobility.
 - `print_every` (integer, optional, default: `0`): frequency (in steps) at which the main energy/mass/time output line is written to `energy.dat` and to stdout. When `0` no periodic energy output is produced.
@@ -159,17 +159,17 @@ When `use_CUDA = true`, a CUDA implementation is selected where one exists. CUDA
 
 - `bailo` — implicit finite-volume integrator
   - Description: finite-volume scheme using expansive/contractive free-energy splitting and a nonlinear solve.
-  - Use when: the selected free-energy model implements the required expansive and contractive derivatives. This integrator supports constant mobility and `CH` only.
+  - Use when: the selected free-energy model implements the required expansive and contractive derivatives. This integrator supports constant mobility, `CH` only, and 1D simulations only.
 
 ### Allen-Cahn integration
 
 Set `species_evolution = "AC"` for a one-species model, or provide one value per species for mixtures. With the CPU `euler` integrator, an `AC` species evolves according to
 
 $$
-\frac{\partial \rho}{\partial t} = -M\left(\mu - h\rho\right),
+\frac{\partial \rho}{\partial t} = -M\left(\mu - h\right),
 $$
 
-where `h` is the corresponding value in `species_AC_chemical_potential`. Other species can remain conserved in the same run by using, for example, `species_evolution = ["CH", "AC"]`. Allen-Cahn is not currently available in the CUDA or pseudospectral implementations.
+where `h` is the corresponding value in `species_AC_chemical_potential`, i.e. the (dimensionless) chemical potential imposed on that species. Other species can remain conserved in the same run by using, for example, `species_evolution = ["CH", "AC"]`. Allen-Cahn is not currently available in the CUDA or pseudospectral implementations.
 
 ### S splitting parameter for pseudospectral integrators
 - Key: `pseudospectral.S` (double, optional, default `0.0`)
@@ -202,7 +202,7 @@ Mobility is selected with `mobility.type` and is used by the integrator to const
 - `regularised`: regularises the mobility near zero density. Requires `mobility.rho_min`.
 - `gel`: Landau gel mobility. Requires `mobility.phi_critical`, `mobility.c_0`, `mobility.M_c`, and `landau.epsilon`.
 
-Non-constant mobility requires `euler_mobility` or `pseudospectral_mobility`.
+Non-constant mobility requires `euler_mobility` or `pseudospectral_mobility`. In CUDA simulations only `constant` and `free_energy` mobilities are supported (and `free_energy` only for models that implement it on the GPU, currently `simple_wertheim`).
 
 ## Free energy models
 
@@ -252,7 +252,7 @@ where $\Delta = v_b e^{-\Delta G / R T}$, $v_b = 1.6606$ nm $^3$ and $\Delta G$ 
 
 ### Saleh free energy
 
-Select this model with `free_energy = "saleh"`. It requires `[saleh].B2`, `[saleh].delta_AA`, and `[saleh].delta_BB`. `[saleh].B3` defaults to `0.0`, and `[saleh].valence` is a scalar or three-element array defaulting to `3`.
+Select this model with `free_energy = "saleh"`. It requires `[saleh].B2`, `[saleh].delta_AA`, and `[saleh].delta_BB`. `[saleh].B3` defaults to `0.0`; the excess (non-bonding) part of the reference free energy is the third-order virial expansion $\beta f_{\rm ex} = B_2 \rho^2 + \frac{1}{2} B_3 \rho^3$, where $\rho$ is the total density. `[saleh].valence` is a scalar or three-element array defaulting to `3`.
 
 This is the Wertheim free energy for a ternary mixture of valence-limited particles. The three species $A$, $B$ and $C$ have the same intra- and inter-species repulsion (provided by a second virial coefficient that takes the same value for every interaction). However, $A$ can bind only to $A$ or to half of the sites on $C$, $B$ only to $B$ or to half of the sites of $C$, so that the $C$ species acts as a linker.
 

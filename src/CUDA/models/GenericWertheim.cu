@@ -52,6 +52,11 @@ __global__ void _compute_generic_wertheim_der_bulk_free_energy(field_type *rho, 
     int rel_idx = IND % grid_size;
 
 	float rho_species = (float) rho[species * grid_size + rel_idx];
+	if(rho_species == 0.f) {
+		// same convention as the CPU implementation
+		rho_der[IND] = 0.f;
+		return;
+	}
 	float B2_contrib = 0.f;
 	for(int other_species = 0; other_species < c_N_species[0]; other_species++) {
 		float rho_other_species = (float) rho[other_species * grid_size + rel_idx];

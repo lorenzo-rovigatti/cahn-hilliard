@@ -73,7 +73,7 @@
 			auto rhos = rho.species_view(idx);
 			if(rhos[species] != 0.) {
 				double rho_tot = std::accumulate(rhos.begin(), rhos.end(), 0.);
-				double der_f_ref = std::log(rhos[species]) + 2.0 * _B2 * rho_tot;
+				double der_f_ref = std::log(rhos[species]) + _log_density_conversion_factor + 2.0 * _B2 * rho_tot;
 
 				double der_f_bond;
 				double A = rhos[1] * _delta_12;
@@ -88,6 +88,9 @@
 					der_f_bond = 2 * std::log(X_2);
 				}
 				rho_der(idx, species) = der_f_ref + der_f_bond;
+			}
+			else {
+				rho_der(idx, species) = 0.;
 			}
 		 }
 	 }

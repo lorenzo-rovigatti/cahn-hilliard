@@ -13,7 +13,7 @@ namespace ch {
 
 int N_species;
 int N_bins;
-double k_laplacian;
+std::vector<double> k_laplacian; // one value per species
 double dx;
 double dt;
 FreeEnergyModel *fe_model;
@@ -38,7 +38,7 @@ void to_solve(int n, double *rho, double *fvec) {
 		SpeciesView<double> rho_species(rho + idx, csi.bins(), N_species);
         for(int species = 0; species < N_species; species++) {
 			double F_der_con = fe_model->der_bulk_free_energy_contractive(species, rho_species);
-			double interf_con = 2 * k_laplacian * laplacian_1D(rho, species, idx);
+			double interf_con = 2 * k_laplacian[species] * laplacian_1D(rho, species, idx);
 			csi(idx, species) = base_csi(idx, species) + F_der_con - 0.5 * interf_con;
         }
     }
@@ -65,6 +65,12 @@ BailoFiniteVolume<dims>::BailoFiniteVolume(SimulationState<dims> &sim_state, Fre
     _N_per_dim_minus_one = this->_N_per_dim - 1;
 	_log2_N_per_dim = (int) std::log2(this->_N_per_dim);
 
+	if(dims != 1) {
+		// the residual function (to_solve) uses a 1D laplacian and 1D fluxes
+		this->critical("The bailo integrator only supports 1D simulations");
+	}
+
+	k_laplacian = this->_k_laplacian;
 	N_species = model->N_species();
     N_bins = this->_N_bins;
     fe_model = model;

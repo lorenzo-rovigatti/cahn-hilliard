@@ -90,7 +90,7 @@ void SalehWertheim::der_bulk_free_energy(const MultiField<double> &rho, MultiFie
 			auto rhos = rho.species_view(idx);
 			if(rhos[species] != 0.) {
 				double rho_tot = std::accumulate(rhos.begin(), rhos.end(), 0.);
-				double der_f_ref = std::log(rhos[species]) + 2.0 * _B2 * rho_tot + 3.0 * _B3 * SQR(rho_tot);
+				double der_f_ref = std::log(rhos[species]) + _log_density_conversion_factor + 2.0 * _B2 * rho_tot + 1.5 * _B3 * SQR(rho_tot); // d/drho of B3 rho^3 / 2
 
 				double der_f_bond;
 				if(species == 0) {
@@ -103,6 +103,9 @@ void SalehWertheim::der_bulk_free_energy(const MultiField<double> &rho, MultiFie
 					der_f_bond = _linker_half_valence * (_der_contribution(rhos, 0) + _der_contribution(rhos, 1));
 				}
 				rho_der(idx, species) = der_f_ref + der_f_bond;
+			}
+			else {
+				rho_der(idx, species) = 0.;
 			}
         }
     }

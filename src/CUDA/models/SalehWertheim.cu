@@ -30,7 +30,7 @@ __global__ void _compute_saleh_der_bulk_free_energy(field_type *rho, float *rho_
 	};
 
 	float rho_tot = rhos[0] + rhos[1] + rhos[2];
-	float der_f_ref = logf(rhos[species]) + 2 * B2 * rho_tot + 2 * B3 * rho_tot * rho_tot;
+	float der_f_ref = logf(rhos[species]) + 2 * B2 * rho_tot + 1.5f * B3 * rho_tot * rho_tot; // d/drho of B3 rho^3 / 2
 
 	float der_f_bond;
 	if(species  < 2) {

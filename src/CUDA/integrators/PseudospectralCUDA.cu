@@ -24,6 +24,8 @@ __device__ cufftComplex operator*(const float &lhs, const cufftComplex &rhs) {
     return rhs * lhs;
 }
 
+// when CUDA_FIELD_FLOAT is defined cufftFieldComplex is cufftComplex, and the overloads below would be redefinitions
+#ifndef CUDA_FIELD_FLOAT
 __device__ cufftFieldComplex operator*(const cufftFieldComplex &lhs, const float &rhs) {
     return cufftFieldComplex({lhs.x * rhs, lhs.y * rhs});
 }
@@ -39,6 +41,7 @@ __device__ cufftFieldComplex operator-(const cufftFieldComplex &lhs, const cufft
 __device__ cufftFieldComplex operator-(const cufftComplex &lhs, const cufftFieldComplex &rhs) {
     return cufftFieldComplex({lhs.x - rhs.x, lhs.y - rhs.y});
 }
+#endif /* CUDA_FIELD_FLOAT */
 
 __device__ cufftFieldComplex operator-(const cufftFieldComplex &lhs, const cufftFieldComplex &rhs) {
     return cufftFieldComplex({lhs.x - rhs.x, lhs.y - rhs.y});
@@ -206,7 +209,7 @@ PseudospectralCUDA<dims>::PseudospectralCUDA(SimulationState<dims> &sim_state, F
     CUFFT_CALL(cufftCreate(&_d_f_der_plan));
 
 #ifdef CUDA_FIELD_FLOAT
-    CUFFT_CALL(cufftPlanMany(&_d_rho_inverse_plan, dims, _reciprocal_n.data(), nullptr, 1, odist, nullptr, 1, idist, CUFFT_C2R, model->N_species()));
+    CUFFT_CALL(cufftPlanMany(&_d_rho_inverse_plan, dims, reciprocal_n.data(), nullptr, 1, 0, nullptr, 1, 0, CUFFT_C2R, model->N_species()));
 #else
     CUFFT_CALL(cufftPlanMany(&_d_rho_inverse_plan, dims, reciprocal_n.data(), nullptr, 1, 0, nullptr, 1, 0, CUFFT_Z2D, model->N_species()));
 #endif 
@@ -215,12 +218,13 @@ PseudospectralCUDA<dims>::PseudospectralCUDA(SimulationState<dims> &sim_state, F
     // Prepare the plan for the forward transform of rho and perform it once
     cufftHandle d_rho_plan;
 #ifdef CUDA_FIELD_FLOAT
-    CUFFT_CALL(cufftPlanMany(&d_rho_plan, dims, reciprocal_n.data(), nullptr, 1, odist, nullptr, 1, idist, CUFFT_R2C, this->_model->N_species()));
+    CUFFT_CALL(cufftPlanMany(&d_rho_plan, dims, reciprocal_n.data(), nullptr, 1, 0, nullptr, 1, 0, CUFFT_R2C, this->_model->N_species()));
     CUFFT_CALL(cufftExecR2C(d_rho_plan, this->_d_rho, _d_rho_hat));
 #else
     CUFFT_CALL(cufftPlanMany(&d_rho_plan, dims, reciprocal_n.data(), nullptr, 1, 0, nullptr, 1, 0, CUFFT_D2Z, this->_model->N_species()));
     CUFFT_CALL(cufftExecD2Z(d_rho_plan, this->_d_rho, _d_rho_hat));
 #endif
+    CUFFT_CALL(cufftDestroy(d_rho_plan));
 }
 
 template<int dims>

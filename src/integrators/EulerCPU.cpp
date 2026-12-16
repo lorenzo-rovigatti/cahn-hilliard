@@ -34,7 +34,8 @@ void EulerCPU<dims>::evolve() {
             if(this->_species_evolution[species] == Integrator<dims>::EvolutionType::CH) {
                 total_derivative = M * _cell_laplacian(rho_der, species, idx);
             } else {
-                total_derivative = -M * (rho_der(idx, species) - this->_species_AC_chemical_potential[species] * this->_rho(idx, species));
+                // relaxes towards mu = h, where h is the imposed chemical potential
+                total_derivative = -M * (rho_der(idx, species) - this->_species_AC_chemical_potential[species]);
             }
             this->_rho(idx, species) += total_derivative * this->_dt;
         }

@@ -40,7 +40,7 @@ SimpleWertheim::~SimpleWertheim() {
 void SimpleWertheim::der_bulk_free_energy(const MultiField<double> &rho, MultiField<double> &rho_der) {
 	for(unsigned int idx = 0; idx < rho.bins(); idx++) {
         double rho_tot = rho.species_view(idx)[0];
-        double der_f_ref = 2 * _B2 * rho_tot;
+        double der_f_ref = 2 * _B2 * rho_tot + _log_density_conversion_factor;
         if(rho_tot < _regularisation_delta) {
             der_f_ref += _log_delta  + (rho_tot - _regularisation_delta) / _regularisation_delta;
         }
@@ -63,7 +63,7 @@ double SimpleWertheim::der_bulk_free_energy_expansive(int species, const Species
 double SimpleWertheim::der_bulk_free_energy_contractive(int species, const SpeciesView<double> &rhos) {
     double rho = rhos[0];
     double der_f_ref = (rho < _regularisation_delta) ? rho / _regularisation_delta + _log_delta - 1.0 : std::log(rho);
-	der_f_ref += 2 * _B2 * rho;
+	der_f_ref += 2 * _B2 * rho + _log_density_conversion_factor;
 
     return der_f_ref;
 }
@@ -75,7 +75,7 @@ double SimpleWertheim::bulk_free_energy(const SpeciesView<double> &rhos) {
         double a = 1 / (2.0 * _regularisation_delta);
         double b = _log_delta - 1.0;
         double c = _regularisation_delta * (_log_delta - 1.0) - a * SQR(_regularisation_delta) - b * _regularisation_delta;
-        f_ref += a * SQR(rho) + b * rho + c;
+        f_ref += a * SQR(rho) + b * rho + c + rho * _log_density_conversion_factor;
     }
     else {
         f_ref += rho * (std::log(rho * _density_conversion_factor) - 1.0);

@@ -11,6 +11,8 @@
 #include "../Object.h"
 #include "../utils/MultiField.h"
 
+#include <cmath>
+
 namespace ch {
 
 class FreeEnergyModel : public Object {
@@ -19,6 +21,7 @@ public:
 		_use_CUDA = _config_optional_value<bool>(config, "use_CUDA", false);
 		_user_to_internal = 1.0 / _config_optional_value<double>(config, "distance_scaling_factor", 1.0);
 		_density_conversion_factor = CUB(_user_to_internal);
+		_log_density_conversion_factor = std::log(_density_conversion_factor);
 	}
 
 	virtual ~FreeEnergyModel() {
@@ -55,6 +58,9 @@ public:
 protected:
 	double _user_to_internal;
 	double _density_conversion_factor;
+	/// d/drho of rho * log(rho * _density_conversion_factor) contains this constant, which must be part of the
+	/// chemical potential: it is irrelevant for Cahn-Hilliard dynamics but not for Allen-Cahn or for printed values
+	double _log_density_conversion_factor;
 	bool _use_CUDA;
 };
 

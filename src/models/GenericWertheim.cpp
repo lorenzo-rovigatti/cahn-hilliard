@@ -262,13 +262,17 @@ void GenericWertheim::der_bulk_free_energy(const MultiField<double> &rho, MultiF
 				for(int other_species = 0; other_species < N_species(); other_species++) {
 					B2_contrib += 2.0 * rhos[other_species] * _B2[species * N_species() + other_species];
 				}
-				double der_f_ref = std::log(rhos[species]) + B2_contrib;
+				double der_f_ref = std::log(rhos[species]) + _log_density_conversion_factor + B2_contrib;
 				
 				double der_f_bond = 0.0;
 				for(auto &patch : _species[species].unique_patches) {
 					der_f_bond += patch.multiplicity * log_Xs[patch.idx];
 				}
 				rho_der(idx, species) = der_f_ref + der_f_bond;
+			}
+			else {
+				// avoid leaving stale values behind; the CUDA implementation uses the same convention
+				rho_der(idx, species) = 0.;
 			}
         }
     }

@@ -20,6 +20,13 @@ IMobility<dims> *build_mobility(toml::table &config, SimulationState<dims> &stat
     std::string mobility_type = config["mobility"]["type"].value_or("constant");
     double M = config["mobility"]["M"].value_or(1.0);
 
+    // these mobilities are computed on the host from the host copy of rho, which is not kept up to date
+    // during CUDA simulations (and the result is never copied to the device)
+    if(state.use_CUDA && (mobility_type == "gel" || mobility_type == "regularised")) {
+        spdlog::critical("The '{}' mobility is not supported in CUDA simulations (error source: {})", mobility_type, error_source);
+        exit(1);
+    }
+
     if(mobility_type == "constant") {
         return new ConstantMobility<dims>(state, M);
     }

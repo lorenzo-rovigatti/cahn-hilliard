@@ -44,6 +44,11 @@ CahnHilliard<dims>::CahnHilliard(SimulationState<dims> &sim_state, FreeEnergyMod
 	std::string user_integrator = _config_optional_value<std::string>(config, "integrator", "euler");
 
 	sim_state.use_CUDA = _config_optional_value<bool>(config, "use_CUDA", false);
+#ifdef NOCUDA
+	if(sim_state.use_CUDA) {
+		critical("use_CUDA = true, but the code was compiled without CUDA support");
+	}
+#endif
 
 	info("Running a simulation with N = {}, dt = {}, dx = {}, scaling factor = {}", N, dt, dx, _internal_to_user);
 

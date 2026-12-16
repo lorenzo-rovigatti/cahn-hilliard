@@ -9,6 +9,7 @@
 #define SRC_UTILS_MULTIFIELD_H_
 
 #include <cassert>
+#include <cstring>
 #include <vector>
 #include <numeric>
 
@@ -52,11 +53,19 @@ class MultiField {
     std::vector<T> _data;
     int _bins;
     int _species;
-    int _log2_N_per_dim;
+    // log2 of the total number of bins (N^dims). The number of bits per dimension is
+    // _log2_bins / dims, which can only be computed by the methods that know dims
+    int _log2_bins = 0;
+
+    static int _exact_log2(int n) {
+        int bits = 0;
+        while((1 << bits) < n) bits++;
+        return bits;
+    }
 
 public:
     MultiField() : _bins(0), _species(0) {}
-    MultiField(int N_bins, int species) : _data(N_bins * species), _bins(N_bins), _species(species), _log2_N_per_dim(log2(N_bins)) {}
+    MultiField(int N_bins, int species) : _data(N_bins * species), _bins(N_bins), _species(species), _log2_bins(_exact_log2(N_bins)) {}
 
     T &operator()(int idx, int species) {
         assert(idx >= 0 && idx < _bins);
@@ -114,29 +123,38 @@ public:
     }
 
     template<int dims>
-    void fill_coords(int coords[dims], int idx) {
+    int N_per_dim() const {
+        return 1 << (_log2_bins / dims);
+    }
+
+    template<int dims>
+    void fill_coords(int coords[dims], int idx) const {
+        const int bits = _log2_bins / dims;
+        const int mask = (1 << bits) - 1;
         for(int d = 0; d < dims; d++) {
-            coords[d] = idx & (_bins - 1);
-            idx >>= _log2_N_per_dim; // divide by N
+            coords[d] = idx & mask;
+            idx >>= bits; // divide by N
         }
     }
 
     template<int dims>
-    int cell_idx(int coords[dims]) {
+    int cell_idx(int coords[dims]) const {
+        const int bits = _log2_bins / dims;
         int idx = 0;
         int multiply_by = 1;
         for(int d = 0; d < dims; d++) {
             idx += coords[d] * multiply_by;
-            multiply_by <<= _log2_N_per_dim; // multiply by N
+            multiply_by <<= bits; // multiply by N
         }
         return idx;
     }
 
     template<int dims>
-    double cell_laplacian(int species, int idx, double dx) {
+    double cell_laplacian(int species, int idx, double dx) const {
+        const int N = N_per_dim<dims>();
         if constexpr (dims == 1) {
-            int idx_m = (idx - 1 + _bins) & (_bins - 1);
-            int idx_p = (idx + 1) & (_bins - 1);
+            int idx_m = (idx - 1 + N) & (N - 1);
+            int idx_p = (idx + 1) & (N - 1);
 
             return (this->operator()(idx_m, species)
                 + this->operator()(idx_p, species)
@@ -152,11 +170,11 @@ public:
 
             for(int d = 0; d < dims; d++) {
                 // minus direction
-                coords_n[d] = (coords[d] - 1 + _bins) & (_bins - 1);
+                coords_n[d] = (coords[d] - 1 + N) & (N - 1);
                 sum += this->operator()(cell_idx<dims>(coords_n), species);
 
                 // plus direction
-                coords_n[d] = (coords[d] + 1) & (_bins - 1);
+                coords_n[d] = (coords[d] + 1) & (N - 1);
                 sum += this->operator()(cell_idx<dims>(coords_n), species);
                 coords_n[d] = coords[d];
             }
