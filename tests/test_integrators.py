@@ -69,6 +69,16 @@ def test_pseudospectral_mobility_with_constant_mobility(tmp_path, scale):
     np.testing.assert_allclose(results["pseudospectral_mobility"], results["pseudospectral"], rtol=1e-5)
 
 
+def test_restart_keeps_counting_steps(tmp_path):
+    """A run restarted with load_from must write the absolute step in the header of its last_ files."""
+    base = 'integrator = "euler"\ndt = 1e-3\nsteps = 100'
+    run(tmp_path / "first", 1, LANDAU_1D.format(extra=base))
+    first = tmp_path / "first" / "last_0.dat"
+    run(tmp_path / "second", 1, LANDAU_1D.format(extra=f'{base}\nload_from = "{first}"'))
+    assert first.read_text().splitlines()[0].startswith("# step = 100,")
+    assert (tmp_path / "second" / "last_0.dat").read_text().splitlines()[0].startswith("# step = 200,")
+
+
 def test_bailo_refuses_more_than_one_dimension(tmp_path):
     proc = run(tmp_path, 2, SIMPLE_WERTHEIM_1D.format(extra='integrator = "bailo"\ndt = 1e-5\nsteps = 10'), check=False, timeout=60)
     assert proc.returncode == 1, "bailo should exit with an error (and without crashing) when dims > 1"

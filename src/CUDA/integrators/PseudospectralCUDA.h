@@ -37,6 +37,7 @@ private:
 	float *_d_rho_f = nullptr;
 	float *_d_sqr_wave_vectors = nullptr; 
 	float *_d_dealiaser = nullptr;
+	bool _use_dealias = false;
 
 	cufftHandle _d_rho_inverse_plan, _d_f_der_plan;
 };

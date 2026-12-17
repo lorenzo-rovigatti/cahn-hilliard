@@ -142,7 +142,7 @@ public:
 
 		mass_output.close();
 
-		_print_current_state("last_", _steps);
+		_print_current_state("last_", _initial_t + _steps);
 	}
 
 	GET_NAME(Manager)

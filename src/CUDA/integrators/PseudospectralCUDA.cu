@@ -7,6 +7,8 @@
 
 #include "PseudospectralCUDA.h"
 
+#include "../../utils/WaveVectors.h"
+
 __constant__ int c_N[1]; // number of bins along each direction
 __constant__ int c_size[1]; // size of the grid of a single species (N**d)
 __constant__ int c_N_species[1];
@@ -72,7 +74,10 @@ __global__ void _integrate_fft_kernel(cufftFieldComplex *rho_hat, inverse_comple
 
     float k2 = sqr_wave_vectors[IND];
     float k4 = SQR(k2);
-    cufftComplex f_der_hat_dealiased = f_der_hat[IND];// * dealiaser[IND];
+    cufftComplex f_der_hat_dealiased = f_der_hat[IND];
+    if(dealiaser != nullptr) { // the same for all threads
+        f_der_hat_dealiased = f_der_hat_dealiased * dealiaser[IND];
+    }
     int species = IND / c_hat_grid_size[0];
     
     float denom = 1.f + dt * M * (c_splitting_S[0] * k2 + 2.f * c_k_laplacian[species] * k4);
@@ -143,15 +148,14 @@ PseudospectralCUDA<dims>::PseudospectralCUDA(SimulationState<dims> &sim_state, F
     // phase-separated system) lose relative accuracy in proportion to the density contrast: hence it is opt-in
     _single_precision_inverse = this->template _config_optional_value<bool>(config, "pseudospectral.single_precision_inverse_fft", false);
 #endif
+    _use_dealias = this->template _config_optional_value<bool>(config, "pseudospectral.use_dealias", false);
+    this->info("use_dealias = {}", _use_dealias);
     this->info("The inverse transform rho_hat -> rho is computed in {} precision", (sizeof(field_type) == sizeof(float) || _single_precision_inverse) ? "single" : "double");
 
     // Prepare the arrays needed for the FFT-based integration
-    std::array<int, dims> reciprocal_n;
-    reciprocal_n.fill(this->_N_per_dim);
-    int hat_grid_size = reciprocal_n[dims - 1] / 2 + 1; 
-    for(int i = 0; i < dims - 1; i++) {
-        hat_grid_size *= reciprocal_n[i];
-    }
+    WaveVectors<dims> wave_vectors(this->_N_per_dim, this->_dx);
+    std::array<int, dims> reciprocal_n = wave_vectors.real_extents;
+    int hat_grid_size = wave_vectors.hat_grid_size;
     _hat_vector_size = hat_grid_size * model->N_species();
     CUDA_SAFE_CALL(cudaMemcpyToSymbol(c_hat_grid_size, &hat_grid_size, sizeof(int)));
 
@@ -173,68 +177,10 @@ PseudospectralCUDA<dims>::PseudospectralCUDA(SimulationState<dims> &sim_state, F
     CUDA_SAFE_CALL(cudaMalloc((void **) &_d_sqr_wave_vectors, sizeof(float) * _hat_vector_size));
     CUDA_SAFE_CALL(cudaMalloc((void **) &_d_dealiaser, sizeof(float) * _hat_vector_size));
 
-    std::vector<double> sqr_wave_vectors(_hat_vector_size);
-    std::vector<double> dealiaser(_hat_vector_size);
-
-    double nyquist_mode = this->_N_per_dim * M_PI / (this->_N_per_dim * this->_dx) * 2.0 / 3.0;
-    if(dims == 1) {
-        int k_idx = 0;
-        for(int species = 0; species < model->N_species(); species++) {
-            for(unsigned int i = 0; i < hat_grid_size; i++) {
-                double k = 2.0 * M_PI * i / (this->_N_per_dim * this->_dx);
-                dealiaser[k_idx] = (k < nyquist_mode) ? 1.0 : 0.0;
-                sqr_wave_vectors[k_idx] = SQR(k);
-                k_idx++;
-            }
-        }
-    }
-    else if(dims == 2) {
-        int k_idx = 0;
-        for(int species = 0; species < model->N_species(); species++) {
-            for(int kx_idx = 0; kx_idx < reciprocal_n[0]; kx_idx++) {
-                int kx = (kx_idx < reciprocal_n[0] / 2) ? kx_idx : reciprocal_n[0] - kx_idx;
-                for(int ky = 0; ky < (reciprocal_n[1] / 2 + 1); ky++) {
-                    double k = 2.0 * M_PI * std::sqrt(SQR(kx) + SQR(ky)) / (this->_N_per_dim * this->_dx);
-                    dealiaser[k_idx] = (k < nyquist_mode) ? 1.0 : 0.0;
-                    sqr_wave_vectors[k_idx] = SQR(k);
-                    k_idx++;
-                }
-            }
-        }
-    }
-    else if(dims == 3) {
-        int k_idx = 0;
-        for(int species = 0; species < model->N_species(); species++) {
-            for(int kx_idx = 0; kx_idx < reciprocal_n[0]; kx_idx++) {
-                int kx_i = (kx_idx < reciprocal_n[0] / 2) ? kx_idx : (kx_idx - reciprocal_n[0]);
-                double kx = 2.0 * M_PI * kx_i / (this->_N_per_dim * this->_dx);
-                
-                for(int ky_idx = 0; ky_idx < reciprocal_n[1]; ky_idx++) {
-                    int ky_i = (ky_idx < reciprocal_n[1] / 2) ? ky_idx : (ky_idx - reciprocal_n[1]);
-                    double ky = 2.0 * M_PI * ky_i / (this->_N_per_dim * this->_dx);
-                    
-                    for(int kz_idx = 0; kz_idx < (reciprocal_n[2] / 2 + 1); kz_idx++) {
-                        double kz = 2.0 * M_PI * kz_idx / (this->_N_per_dim * this->_dx);
-                        
-                        double k2 = SQR(kx) + SQR(ky) + SQR(kz);
-                        double k = std::sqrt(k2);
-                        dealiaser[k_idx] = (k < nyquist_mode) ? 1.0 : 0.0;
-                        sqr_wave_vectors[k_idx] = k2;
-                        k_idx++;
-                    }
-                }
-            }
-        }
-    }
-    else {
-        this->critical("Unsupported number of dimensions {}", dims);
-    }
-
-    // sqr_wave_vectors e deliaser are std::vector<double>, so we first have to convert them to std::vector<float>
-    // and then we can copy their content to the GPU
-    std::vector<float> f_sqr_wave_vectors(sqr_wave_vectors.begin(), sqr_wave_vectors.end());
+    // the GPU works with single-precision wave vectors
+    auto f_sqr_wave_vectors = WaveVectors<dims>::template per_species<float>(wave_vectors.k2, model->N_species());
     CUDA_SAFE_CALL(cudaMemcpy(_d_sqr_wave_vectors, f_sqr_wave_vectors.data(), sizeof(float) * f_sqr_wave_vectors.size(), cudaMemcpyHostToDevice));
-    std::vector<float> f_dealiaser(dealiaser.begin(), dealiaser.end());
+    auto f_dealiaser = WaveVectors<dims>::template per_species<float>(wave_vectors.dealiaser, model->N_species());
     CUDA_SAFE_CALL(cudaMemcpy(_d_dealiaser, f_dealiaser.data(), sizeof(float) * f_dealiaser.size(), cudaMemcpyHostToDevice));
 
     CUFFT_CALL(cufftCreate(&_d_rho_inverse_plan));
@@ -294,13 +240,13 @@ void PseudospectralCUDA<dims>::evolve() {
     double M = this->_sim_state.mobility(0, 0); // constant mobility
     const int hat_blocks = this->_hat_vector_size / BLOCK_SIZE + 1;
     if(_single_precision_inverse) {
-        _integrate_fft_kernel<<<hat_blocks, BLOCK_SIZE>>>(_d_rho_hat, _d_rho_hat_copy_f, _d_f_der_hat, _d_sqr_wave_vectors, this->_d_dealiaser, this->_dt, M, this->_k_laplacian[0], this->_hat_vector_size);
+        _integrate_fft_kernel<<<hat_blocks, BLOCK_SIZE>>>(_d_rho_hat, _d_rho_hat_copy_f, _d_f_der_hat, _d_sqr_wave_vectors, (_use_dealias ? _d_dealiaser : nullptr), this->_dt, M, this->_k_laplacian[0], this->_hat_vector_size);
         CUFFT_CALL(cufftExecC2R(_d_rho_inverse_plan, _d_rho_hat_copy_f, _d_rho_f));
         const int blocks = this->_grid_size / BLOCK_SIZE + 1;
         _float_to_field_kernel<<<blocks, BLOCK_SIZE>>>(_d_rho_f, this->_d_rho, this->_grid_size);
     }
     else {
-        _integrate_fft_kernel<<<hat_blocks, BLOCK_SIZE>>>(_d_rho_hat, _d_rho_hat_copy, _d_f_der_hat, _d_sqr_wave_vectors, this->_d_dealiaser, this->_dt, M, this->_k_laplacian[0], this->_hat_vector_size);
+        _integrate_fft_kernel<<<hat_blocks, BLOCK_SIZE>>>(_d_rho_hat, _d_rho_hat_copy, _d_f_der_hat, _d_sqr_wave_vectors, (_use_dealias ? _d_dealiaser : nullptr), this->_dt, M, this->_k_laplacian[0], this->_hat_vector_size);
 #ifdef CUDA_FIELD_FLOAT
         CUFFT_CALL(cufftExecC2R(_d_rho_inverse_plan, _d_rho_hat_copy, this->_d_rho));
 #else

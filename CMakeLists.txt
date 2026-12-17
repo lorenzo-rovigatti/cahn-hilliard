@@ -10,7 +10,10 @@ option(CUDA_COMMON_ARCH "Set to OFF to autodetect the GPU and compile for its ar
 project(ch)
 
 set(CMAKE_CXX_STANDARD 17)
-set(CMAKE_BUILD_TYPE Release)
+# default to Release, but respect a build type given on the command line (-DCMAKE_BUILD_TYPE=...)
+if(NOT CMAKE_BUILD_TYPE)
+	set(CMAKE_BUILD_TYPE Release)
+endif()
 
 if(Debug)
 	set(CMAKE_BUILD_TYPE Debug)

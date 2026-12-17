@@ -8,6 +8,7 @@
 #include "PseudospectralMobilityCPU.h"
 
 #include "../utils/fftw_threads.h"
+#include "../utils/WaveVectors.h"
 
 namespace ch {
 
@@ -15,11 +16,9 @@ template<int dims>
 PseudospectralMobilityCPU<dims>::PseudospectralMobilityCPU(SimulationState<dims> &sim_state, FreeEnergyModel *model, toml::table &config) : 
         Integrator<dims>(sim_state, model, config) {
     utils::init_fftw_threads();
-    _reciprocal_n.fill(this->_N_per_dim);
-    _hat_grid_size = _reciprocal_n[dims - 1] / 2 + 1;
-    for(int i = 0; i < dims - 1; i++) {
-        _hat_grid_size *= _reciprocal_n[i];
-    }
+    WaveVectors<dims> wave_vectors(this->_N_per_dim, this->_dx);
+    _reciprocal_n = wave_vectors.real_extents;
+    _hat_grid_size = wave_vectors.hat_grid_size;
     _hat_vector_size = _hat_grid_size * model->N_species();
 
     _S = this->template _config_optional_value<double>(config, "pseudospectral.S", 0.0);
@@ -42,10 +41,10 @@ PseudospectralMobilityCPU<dims>::PseudospectralMobilityCPU(SimulationState<dims>
     divJ_hat.resize(_hat_vector_size);
 
     // dealias / k2 / k-components
-    dealiaser.resize(_hat_vector_size);
-    sqr_wave_vectors.resize(_hat_vector_size);
+    dealiaser = WaveVectors<dims>::per_species(wave_vectors.dealiaser, model->N_species());
+    sqr_wave_vectors = WaveVectors<dims>::per_species(wave_vectors.k2, model->N_species());
     for(int d = 0; d < dims; d++) {
-        kcomp[d].resize(_hat_vector_size);
+        kcomp[d] = WaveVectors<dims>::per_species(wave_vectors.k[d], model->N_species());
     }
 
     // real-space grad mu and flux (one field per dimension)
@@ -54,77 +53,6 @@ PseudospectralMobilityCPU<dims>::PseudospectralMobilityCPU(SimulationState<dims>
         flux[d]    = MultiField<double>(this->_rho.bins(), this->_model->N_species());
         flux_hat[d].resize(_hat_vector_size);
         grad_mu_hat[d].resize(_hat_vector_size);
-    }
-
-    // Build wavevectors and dealiaser
-    double k_cut = this->_N_per_dim * M_PI / (this->_N_per_dim * this->_dx) * 2.0 / 3.0;
-
-    if constexpr (dims == 1) {
-        int k_idx = 0;
-        for(int species = 0; species < model->N_species(); species++) {
-            for(unsigned int i = 0; i < _hat_grid_size; i++) {
-                double kx = 2.0 * M_PI * i / (this->_N_per_dim * this->_dx);
-                double k = std::abs(kx);
-                dealiaser[k_idx] = (k <= k_cut) ? 1.0 : 0.0;
-
-                kcomp[0][k_idx] = kx;
-                sqr_wave_vectors[k_idx] = SQR(kx);
-                k_idx++;
-            }
-        }
-    } 
-    else if constexpr (dims == 2) {
-        int k_idx = 0;
-        for(int species = 0; species < model->N_species(); species++) {
-            for(int kx_idx = 0; kx_idx < _reciprocal_n[0]; kx_idx++) {
-                int kx_i = (kx_idx < _reciprocal_n[0] / 2) ? kx_idx : (kx_idx - _reciprocal_n[0]);
-                double kx = 2.0 * M_PI * kx_i / (this->_N_per_dim * this->_dx);
-
-                for(int ky_idx = 0; ky_idx < (_reciprocal_n[1] / 2 + 1); ky_idx++) {
-                    double ky = 2.0 * M_PI * ky_idx / (this->_N_per_dim * this->_dx);
-
-                    double k2 = SQR(kx) + SQR(ky);
-                    double k = std::sqrt(k2);
-                    dealiaser[k_idx] = (k <= k_cut) ? 1.0 : 0.0;
-
-                    kcomp[0][k_idx] = kx;
-                    kcomp[1][k_idx] = ky;
-                    sqr_wave_vectors[k_idx] = k2;
-                    k_idx++;
-                }
-            }
-        }
-    }
-    else if constexpr (dims == 3) {
-        int k_idx = 0;
-        for(int species = 0; species < model->N_species(); species++) {
-            for(int kx_idx = 0; kx_idx < _reciprocal_n[0]; kx_idx++) {
-                int kx_i = (kx_idx < _reciprocal_n[0] / 2) ? kx_idx : (kx_idx - _reciprocal_n[0]);
-                double kx = 2.0 * M_PI * kx_i / (this->_N_per_dim * this->_dx);
-
-                for(int ky_idx = 0; ky_idx < _reciprocal_n[1]; ky_idx++) {
-                    int ky_i = (ky_idx < _reciprocal_n[1] / 2) ? ky_idx : (ky_idx - _reciprocal_n[1]);
-                    double ky = 2.0 * M_PI * ky_i / (this->_N_per_dim * this->_dx);
-
-                    for(int kz_idx = 0; kz_idx < (_reciprocal_n[2] / 2 + 1); kz_idx++) {
-                        double kz = 2.0 * M_PI * kz_idx / (this->_N_per_dim * this->_dx);
-
-                        double k2 = SQR(kx) + SQR(ky) + SQR(kz);
-                        double k = std::sqrt(k2);
-                        dealiaser[k_idx] = (k <= k_cut) ? 1.0 : 0.0;
-
-                        kcomp[0][k_idx] = kx;
-                        kcomp[1][k_idx] = ky;
-                        kcomp[2][k_idx] = kz;
-                        sqr_wave_vectors[k_idx] = k2;
-                        k_idx++;
-                    }
-                }
-            }
-        }
-    }
-    else {
-        this->critical("Unsupported number of dimensions {}", dims);
     }
 
     // FFTW plans layout

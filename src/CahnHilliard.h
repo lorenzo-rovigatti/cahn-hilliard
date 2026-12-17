@@ -25,8 +25,6 @@ template<int dims>
 class CahnHilliard : public Object {
 public:
 	int N = 0;
-	int N_minus_one = 0;
-	int bits = 0;
 	int grid_size = 0;
 	double dt = 0.0;
 	std::vector<double> k_laplacian;
@@ -38,11 +36,6 @@ public:
 
 	CahnHilliard(SimulationState<dims> &sim_state, FreeEnergyModel *m, toml::table &config);
 	~CahnHilliard();
-
-	void fill_coords(int coords[dims], int idx);
-	int cell_idx(int coords[dims]);
-
-	Gradient<dims> gradient(MultiField<double> &field, int species, int idx);
 
 	void evolve();
 

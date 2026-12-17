@@ -29,6 +29,8 @@ public:
 
 protected:
     SimulationState<dims> &_sim_state;
+    /// the grid and its finite-difference operators, shared with the rest of the code
+    const Grid<dims> &_grid;
     MultiField<double> &_rho;
     int _N_per_dim = 0;
     int _N_bins = 0;

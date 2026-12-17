@@ -32,8 +32,8 @@ namespace ch {
 
 template<int dims>
 CahnHilliard<dims>::CahnHilliard(SimulationState<dims> &sim_state, FreeEnergyModel *m, toml::table &config) :
-				_sim_state(sim_state),
-				model(m) {
+				model(m),
+				_sim_state(sim_state) {
 
 	N = _config_value<int>(config, "N");
 	k_laplacian = _config_array_values<double>(config, "k", model->N_species());
@@ -57,8 +57,7 @@ CahnHilliard<dims>::CahnHilliard(SimulationState<dims> &sim_state, FreeEnergyMod
 		critical("N should be a power of 2");
 	}
 
-	N_minus_one = N - 1;
-	bits = (int) log2N;
+	_sim_state.grid = Grid<dims>(N, dx * _user_to_internal);
 
 	grid_size = N;
 	_grid_size_str = fmt::format("{}", N);
@@ -104,22 +103,22 @@ CahnHilliard<dims>::CahnHilliard(SimulationState<dims> &sim_state, FreeEnergyMod
 						_sim_state.rho(OK_lines, s) = std::stod(line);
 					}
 					else if(dims == 2) {
-						if(spl.size() != N) {
+						if(spl.size() != (size_t) N) {
 							critical("Line n. {} in the initial configuration file contains only {} fields, should be {}", lines, spl.size(), N);
 						}
 						int coords[2] = {0, OK_lines};
 						for(coords[0] = 0; coords[0] < N; coords[0]++) {
-							int idx = cell_idx(coords);
+							int idx = _sim_state.grid.cell_idx(coords);
 							_sim_state.rho(idx, s) = std::stod(spl[coords[0]]);
 						}
 					}
 					else {
-						if(spl.size() != N) {
+						if(spl.size() != (size_t) N) {
 							critical("Line n. {} in the initial configuration file contains only {} fields, should be {}", lines, spl.size(), N);
 						}
 						int coords[3] = {0, OK_lines % N, OK_lines / N};
 						for(coords[0] = 0; coords[0] < N; coords[0]++) {
-							int idx = cell_idx(coords);
+							int idx = _sim_state.grid.cell_idx(coords);
 							_sim_state.rho(idx, s) = std::stod(spl[coords[0]]);
 						}
 					}
@@ -161,7 +160,7 @@ CahnHilliard<dims>::CahnHilliard(SimulationState<dims> &sim_state, FreeEnergyMod
 	for(auto &k : k_laplacian) {
 		k *= std::pow(_user_to_internal, 5); // proportional to m^^5
 	}
-	for(unsigned int idx = 0; idx < _sim_state.rho.bins(); idx++) {
+	for(int idx = 0; idx < _sim_state.rho.bins(); idx++) {
 		for(int species = 0; species < model->N_species(); species++) {
 			_sim_state.rho(idx, species) /= CUB(_user_to_internal); // proportional to m^-3
 		}
@@ -241,48 +240,6 @@ CahnHilliard<dims>::~CahnHilliard() {
 }
 
 template<int dims>
-void CahnHilliard<dims>::fill_coords(int coords[dims], int idx) {
-	for(int d = 0; d < dims; d++) {
-		coords[d] = idx & N_minus_one;
-		idx >>= bits; // divide by N
-	}
-}
-
-template<int dims>
-int CahnHilliard<dims>::cell_idx(int coords[dims]) {
-	int idx = 0;
-	int multiply_by = 1;
-	for(int d = 0; d < dims; d++) {
-		idx += coords[d] * multiply_by;
-		multiply_by <<= bits; // multiply by N
-	}
-	return idx;
-}
-
-template<int dims>
-Gradient<dims> CahnHilliard<dims>::gradient(MultiField<double> &field, int species, int idx) {
-    Gradient<dims> grad{};
-
-    if constexpr (dims == 1) {
-        int idx_p = (idx + 1) & N_minus_one;
-        grad[0] = (field(idx_p, species) - field(idx, species)) / dx;
-    } 
-	else {
-        int coords[dims];
-        int coords_p[dims];
-        fill_coords(coords, idx);
-
-        for(int d = 0; d < dims; d++) {
-            memcpy(coords_p, coords, sizeof(coords));
-            coords_p[d] = (coords[d] + 1) & N_minus_one;
-            grad[d] = (field(cell_idx(coords_p), species) - field(idx, species)) / dx;
-        }
-    }
-
-    return grad;
-}
-
-template<int dims>
 void CahnHilliard<dims>::evolve() {
 	mobility->update_mobility();
 	integrator->evolve();
@@ -315,7 +272,7 @@ double CahnHilliard<dims>::average_free_energy() {
 	for(int i = 0; i < N_bins; i++) {
 		double interfacial_contrib = 0.;
 		for(int species = 0; species < model->N_species(); species++) {
-			auto rho_grad = gradient(_sim_state.rho, species, i);
+			auto rho_grad = _sim_state.grid.gradient(_sim_state.rho, species, i);
 			for(int d = 0; d < dims; d++) {
 				interfacial_contrib += k_laplacian[species] * rho_grad[d] * rho_grad[d];
 			}
@@ -345,8 +302,8 @@ MultiField<double> CahnHilliard<dims>::pressure() {
 			// P = P_0 - 2 * k * rho * laplacian(rho) - k * |grad(rho)|^2
 			// i.e. P = rho * mu_gen - f_bulk - k * |grad(rho)|^2, where mu_gen is the generalised chemical potential
 			pressure_field(idx, species) = model->pressure(species, _sim_state.rho.species_view(idx));
-			pressure_field(idx, species) -= 2 * _sim_state.rho(idx, species) * k_laplacian[species] * _sim_state.rho.template cell_laplacian<dims>(species, idx, dx);
-			auto rho_grad = gradient(_sim_state.rho, species, idx);
+			pressure_field(idx, species) -= 2 * _sim_state.rho(idx, species) * k_laplacian[species] * _sim_state.grid.laplacian(_sim_state.rho, species, idx);
+			auto rho_grad = _sim_state.grid.gradient(_sim_state.rho, species, idx);
 			for(int d = 0; d < dims; d++) {
 				pressure_field(idx, species) -= k_laplacian[species] * rho_grad[d] * rho_grad[d];
 			}
@@ -365,7 +322,7 @@ MultiField<double> CahnHilliard<dims>::chemical_potential() {
 	#pragma omp parallel for schedule(static)
 	for(int idx = 0; idx < grid_size; idx++) {
 		for(int species = 0; species < model->N_species(); species++) {
-			chemical_potential_field(idx, species) -= 2 * k_laplacian[species] * _sim_state.rho.template cell_laplacian<dims>(species, idx, dx);
+			chemical_potential_field(idx, species) -= 2 * k_laplacian[species] * _sim_state.grid.laplacian(_sim_state.rho, species, idx);
 		}
 	}
 

@@ -25,13 +25,8 @@ public:
     GET_NAME(Bailo integrator)
 
 private:
-    int _N_per_dim_minus_one;
-    int _log2_N_per_dim;
     MultiField<double> _solved;
     std::vector<double> _wa;
-
-    void _fill_coords(int coords[dims], int idx);
-    int _cell_idx(int coords[dims]);
 };
 
 } /* namespace */

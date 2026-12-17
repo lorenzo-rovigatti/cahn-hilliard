@@ -62,8 +62,6 @@ void to_solve(int n, double *rho, double *fvec) {
 template<int dims>
 BailoFiniteVolume<dims>::BailoFiniteVolume(SimulationState<dims> &sim_state, FreeEnergyModel *model, toml::table &config) : 
 		Integrator<dims>(sim_state, model, config) {
-    _N_per_dim_minus_one = this->_N_per_dim - 1;
-	_log2_N_per_dim = (int) std::log2(this->_N_per_dim);
 
 	if(dims != 1) {
 		// the residual function (to_solve) uses a 1D laplacian and 1D fluxes
@@ -105,58 +103,16 @@ void BailoFiniteVolume<dims>::evolve() {
         _solved = MultiField<double>(this->_rho.bins(), this->_model->N_species());
     }
     int info = fsolve(to_solve<dims>, n, this->_rho.data(), _solved.data(), 1.49012e-08, _wa.data(), lwa);
-}
-
-template<int dims>
-void BailoFiniteVolume<dims>::_fill_coords(int coords[dims], int idx) {
-	for(int d = 0; d < dims; d++) {
-		coords[d] = idx & _N_per_dim_minus_one;
-		idx >>= _log2_N_per_dim; // divide by N
-	}
-}
-
-template<int dims>
-int BailoFiniteVolume<dims>::_cell_idx(int coords[dims]) {
-	int idx = 0;
-	int multiply_by = 1;
-	for(int d = 0; d < dims; d++) {
-		idx += coords[d] * multiply_by;
-		multiply_by <<= _log2_N_per_dim; // multiply by N
-	}
-	return idx;
+    if(info != 1) {
+        // see fsolve.cpp for the meaning of the codes: 0 = bad input, 2 = too many calls, 3 = tolerance too small,
+        // 4 = no progress
+        this->warning("The nonlinear solver of the implicit step did not converge (fsolve returned {})", info);
+    }
 }
 
 template<int dims>
 double BailoFiniteVolume<dims>::cell_laplacian(MultiField<double> &field, int species, int idx) {
-    if constexpr (dims == 1) {
-        int idx_m = (idx - 1 + this->_N_per_dim) & this->_N_per_dim_minus_one;
-        int idx_p = (idx + 1) & this->_N_per_dim_minus_one;
-
-        return (field(idx_m, species)
-              + field(idx_p, species)
-              - 2.0 * field(idx, species)) / SQR(this->_dx);
-    } 
-	else {
-        int coords[dims];
-        int coords_n[dims];
-        this->_fill_coords(coords, idx);
-
-        double sum = 0.0;
-
-        for(int d = 0; d < dims; d++) {
-            // minus direction
-            memcpy(coords_n, coords, sizeof(coords));
-            coords_n[d] = (coords[d] - 1 + this->_N_per_dim) & this->_N_per_dim_minus_one;
-            sum += field(this->_cell_idx(coords_n), species);
-
-            // plus direction
-            memcpy(coords_n, coords, sizeof(coords));
-            coords_n[d] = (coords[d] + 1) & this->_N_per_dim_minus_one;
-            sum += field(this->_cell_idx(coords_n), species);
-        }
-
-        return (sum - 2.0 * dims * field(idx, species)) / SQR(this->_dx);
-    }
+    return this->_grid.laplacian(field, species, idx);
 }
 
 template class BailoFiniteVolume<1>;

@@ -132,6 +132,23 @@ def test_single_precision_inverse_fft(tmp_path, name):
     check_agreement(*run_cpu_and_gpu(tmp_path, WERTHEIM_DIM, case.n_species, make_config))
 
 
+def test_dealiasing(tmp_path):
+    """pseudospectral.use_dealias must be honoured by the CUDA integrator too."""
+    # a deep quench from a strongly modulated state: the nonlinear term populates the high-k modes, so that the filter
+    # has an effect
+    def make_config(use_cuda, dealias="true"):
+        extra = f'use_CUDA = {use_cuda}\nintegrator = "pseudospectral"\npseudospectral = {{ use_dealias = {dealias} }}'
+        return LANDAU.format(N=64, steps=200, extra=extra).replace("dt = 0.001", "dt = 0.01").replace(
+            "initial_density = 0.01", "initial_density = 0.0\ninitial_A = 0.5")
+
+    init, cpu, gpu = run_cpu_and_gpu(tmp_path, 2, 1, make_config)
+    check_agreement(init, cpu, gpu)
+    # if the GPU ignored the filter it would differ from the CPU by as much as the filter changes the result
+    run(tmp_path / "no_dealias", 2, make_config("false", dealias="false"))
+    no_dealias = load_species(tmp_path / "no_dealias", "last_", 1, 2)
+    assert max_rel_diff(no_dealias, cpu) > 10 * max_rel_diff(gpu, cpu)
+
+
 @pytest.mark.parametrize("integrator", ["euler", "pseudospectral"])
 def test_zero_density_species(tmp_path, integrator):
     """A species with zero density must stay zero on the GPU too, without generating NaNs."""

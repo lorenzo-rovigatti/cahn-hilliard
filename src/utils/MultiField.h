@@ -53,19 +53,10 @@ class MultiField {
     std::vector<T> _data;
     int _bins;
     int _species;
-    // log2 of the total number of bins (N^dims). The number of bits per dimension is
-    // _log2_bins / dims, which can only be computed by the methods that know dims
-    int _log2_bins = 0;
-
-    static int _exact_log2(int n) {
-        int bits = 0;
-        while((1 << bits) < n) bits++;
-        return bits;
-    }
 
 public:
     MultiField() : _bins(0), _species(0) {}
-    MultiField(int N_bins, int species) : _data(N_bins * species), _bins(N_bins), _species(species), _log2_bins(_exact_log2(N_bins)) {}
+    MultiField(int N_bins, int species) : _data(N_bins * species), _bins(N_bins), _species(species) {}
 
     T &operator()(int idx, int species) {
         assert(idx >= 0 && idx < _bins);
@@ -120,67 +111,6 @@ public:
 
     int size() const {
         return _data.size();
-    }
-
-    template<int dims>
-    int N_per_dim() const {
-        return 1 << (_log2_bins / dims);
-    }
-
-    template<int dims>
-    void fill_coords(int coords[dims], int idx) const {
-        const int bits = _log2_bins / dims;
-        const int mask = (1 << bits) - 1;
-        for(int d = 0; d < dims; d++) {
-            coords[d] = idx & mask;
-            idx >>= bits; // divide by N
-        }
-    }
-
-    template<int dims>
-    int cell_idx(int coords[dims]) const {
-        const int bits = _log2_bins / dims;
-        int idx = 0;
-        int multiply_by = 1;
-        for(int d = 0; d < dims; d++) {
-            idx += coords[d] * multiply_by;
-            multiply_by <<= bits; // multiply by N
-        }
-        return idx;
-    }
-
-    template<int dims>
-    double cell_laplacian(int species, int idx, double dx) const {
-        const int N = N_per_dim<dims>();
-        if constexpr (dims == 1) {
-            int idx_m = (idx - 1 + N) & (N - 1);
-            int idx_p = (idx + 1) & (N - 1);
-
-            return (this->operator()(idx_m, species)
-                + this->operator()(idx_p, species)
-                - 2.0 * this->operator()(idx, species)) / SQR(dx);
-        } 
-        else {
-            int coords[dims];
-            int coords_n[dims];
-            fill_coords<dims>(coords, idx);
-            memcpy(coords_n, coords, sizeof(coords));
-
-            double sum = 0.0;
-
-            for(int d = 0; d < dims; d++) {
-                // minus direction
-                coords_n[d] = (coords[d] - 1 + N) & (N - 1);
-                sum += this->operator()(cell_idx<dims>(coords_n), species);
-
-                // plus direction
-                coords_n[d] = (coords[d] + 1) & (N - 1);
-                sum += this->operator()(cell_idx<dims>(coords_n), species);
-                coords_n[d] = coords[d];
-            }
-
-            return (sum - 2.0 * dims * this->operator()(idx, species)) / SQR(dx);
-        }
     }
 };
 

@@ -19,15 +19,7 @@ public:
     GET_NAME(EulerCPU)
 
 protected:
-    int _N_per_dim_minus_one;
-    int _log2_N_per_dim;
     MultiField<double> _rho_der;
-
-    void _fill_coords(int coords[dims], int idx);
-    int _cell_idx(int coords[dims]);
-    double _cell_laplacian(MultiField<double> &field, int species, int idx);
-    Gradient<dims> _cell_gradient(MultiField<double> &field, int species, int idx);
-    double _divergence(MultiField<Gradient<dims>> &gradients, int species, int idx);
 
     bool _supports_AllenCahn() const override {
         return true;

@@ -18,6 +18,14 @@
 
 namespace ch {
 
+const toml::table &GenericWertheim::_as_table(const toml::node &elem, const std::string &array_name) {
+	const toml::table *tbl = elem.as_table();
+	if(tbl == nullptr) {
+		critical("Each element of the 'generic_wertheim.{}' array should be a table (e.g. {{ interaction = \"0-1\", value = 1.0 }})", array_name);
+	}
+	return *tbl;
+}
+
 GenericWertheim::GenericWertheim(toml::table &config) :
 				FreeEnergyModel(config) {
 
@@ -25,7 +33,7 @@ GenericWertheim::GenericWertheim(toml::table &config) :
 		std::set<int> unique_patches_set;
         for(const auto& elem : *arr) {
 			Species new_species;
-            new_species.patches = _config_array_values<int>(*elem.as_table(), "patches");
+            new_species.patches = _config_array_values<int>(_as_table(elem, "species"), "patches");
 			new_species.idx = _species.size();
 
 			// here we fill the two unique_* vectors by using an auxiliary map
@@ -56,7 +64,7 @@ GenericWertheim::GenericWertheim(toml::table &config) :
 	if(auto arr = config["generic_wertheim"]["deltas"].as_array()) {
 		_delta.resize(_N_patches * _N_patches, 0.0);
         for(const auto& elem : *arr) {
-			auto interaction = _config_value<std::string>(*elem.as_table(), "interaction");
+			auto interaction = _config_value<std::string>(_as_table(elem, "deltas"), "interaction");
 			int patch_A, patch_B;
 			std::tie(patch_A, patch_B) = _parse_interaction(interaction, "delta");
 
@@ -72,7 +80,7 @@ GenericWertheim::GenericWertheim(toml::table &config) :
 
 	if(auto arr = config["generic_wertheim"]["B2s"].as_array()) {
 		int N_B2 = N_species() * (N_species() + 1) / 2;
-		if(arr->size() != N_B2) {
+		if((int) arr->size() != N_B2) {
 			auto base_msg = fmt::format("The number of B2 coefficients specified in the input ({}) is different from the one expected ({}), calculated as N * (N + 1) / 2.", arr->size(), N_B2);
 			bool allow_unspecified_B2s = _config_optional_value<bool>(config, "generic_wertheim.allow_unspecified_B2s", false);
 			if(allow_unspecified_B2s) {
@@ -84,7 +92,7 @@ GenericWertheim::GenericWertheim(toml::table &config) :
 		}
 		_B2.resize(N_species() * N_species(), 0.0);
 		for(const auto& elem : *arr) {
-			auto &tbl = *elem.as_table();
+			auto &tbl = _as_table(elem, "B2s");
 			auto interaction = _config_value<std::string>(tbl, "interaction");
 			int species_A, species_B;
 			std::tie(species_A, species_B) = _parse_interaction(interaction, "B2");

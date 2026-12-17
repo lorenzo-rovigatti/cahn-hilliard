@@ -8,6 +8,7 @@
 #ifndef SIMULATIONSTATE_H
 #define SIMULATIONSTATE_H
 
+#include "utils/Grid.h"
 #include "utils/MultiField.h"
 #include "models/FreeEnergyModel.h"
 
@@ -17,6 +18,8 @@ template<int dims> class Integrator;
 
 template<int dims>
 struct SimulationState {
+    /// the periodic grid and its finite-difference operators (dx in internal units)
+    Grid<dims> grid;
     MultiField<double> rho;
     MultiField<double> mobility;
 

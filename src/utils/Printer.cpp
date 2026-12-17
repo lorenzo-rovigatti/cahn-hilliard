@@ -260,7 +260,6 @@ void Printer<dims>::write_vtk(const std::string &filename,
     const int nx = N;
     const int ny = (dims >= 2) ? N : 1;
     const int nz = (dims >= 3) ? N : 1;
-    const int grid_size = nx * ny * nz;
     const double sx = _sim_state.length_to_user(dx);
     const double sy = _sim_state.length_to_user(dx);
     const double sz = _sim_state.length_to_user(dx);

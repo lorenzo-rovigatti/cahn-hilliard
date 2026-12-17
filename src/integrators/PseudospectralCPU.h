@@ -23,16 +23,13 @@ namespace ch {
  *
  * Split mobility: M = M0 + (M - M0)
  *
- * Semi-implicit scheme:
- *   (1 + dt*2*k*M0*k^4) rho_hat^{n+1}
- *     = rho_hat^n - dt*M0*k^2*f'_hat(rho^n) + dt*corr_hat
- *
- * where corr = div((M-M0) grad(mu^n)) computed in real space (FD) and FFT'd.
+ * Semi-implicit scheme (constant mobility M):
+ *   (1 + dt*M*(S*k^2 + 2*kappa*k^4)) rho_hat^{n+1}
+ *     = rho_hat^n - dt*M*k^2*(f'_hat(rho^n) - S*rho_hat^n)
  *
  * Config keys:
- *   mobility.M0                  (double, default: mobility(0,0))
- *   semi_implicit.rho_floor       (double, default: 0.0)  // clamp rho before calling free energy derivative
- *   semi_implicit.dealias         (bool,   default: false)
+ *   pseudospectral.S             (double, default: 0.0)    // stabilising splitting constant
+ *   pseudospectral.use_dealias   (bool,   default: false)  // two-thirds rule applied to f'_hat
  */
 template<int dims>
 class PseudospectralCPU : public Integrator<dims> {

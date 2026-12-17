@@ -42,7 +42,7 @@ void EulerMobilityCPU<dims>::evolve() {
     #pragma omp parallel for schedule(static)
     for(int idx = 0; idx < this->_N_bins; idx++) {
         for(int s = 0; s < this->_model->N_species(); s++) {
-            mu(idx, s) -= 2.0 * this->_k_laplacian[s] * this->_cell_laplacian(this->_rho, s, idx);
+            mu(idx, s) -= 2.0 * this->_k_laplacian[s] * this->_grid.laplacian(this->_rho, s, idx);
         }
     }
 
@@ -52,15 +52,8 @@ void EulerMobilityCPU<dims>::evolve() {
     #pragma omp parallel for schedule(static) if(!_with_noise)
     for(int idx = 0; idx < this->_N_bins; idx++) {
         for(int s = 0; s < this->_model->N_species(); s++) {
-			int coords[dims];
-			int coords_p[dims];
-			this->_fill_coords(coords, (int)idx);
-
 			for(int d = 0; d < dims; d++) {
-				memcpy(coords_p, coords, sizeof(coords));
-				coords_p[d] = (coords[d] + 1) & this->_N_per_dim_minus_one;
-
-				int idx_p = this->_cell_idx(coords_p);
+				int idx_p = this->_grid.next(idx, d);
 
 				double M_idx = this->_sim_state.mobility(idx, s);
 				double M_p   = this->_sim_state.mobility(idx_p, s);
@@ -82,53 +75,12 @@ void EulerMobilityCPU<dims>::evolve() {
     #pragma omp parallel for schedule(static)
     for(int idx = 0; idx < this->_N_bins; idx++) {
         for(int s = 0; s < this->_model->N_species(); s++) {
-            double div_det = this->_divergence(flux, s, (int)idx);
-            double div_sto = _with_noise ? this->_divergence(stochastic_flux, s, (int)idx) : 0.0;
+            double div_det = this->_grid.divergence(flux, s, idx);
+            double div_sto = _with_noise ? this->_grid.divergence(stochastic_flux, s, idx) : 0.0;
             this->_rho(idx, s) += (div_det + div_sto) * this->_dt;
         }
     }
 }
-
-/*template<int dims>
-void EulerMobilityCPU<dims>::evolve() {
-    static MultiField<double> rho_der(this->_rho.bins(), this->_model->N_species());
-	static MultiField<Gradient<dims>> flux(this->_rho.bins(), this->_model->N_species());
-	static MultiField<Gradient<dims>> stochastic_flux(this->_rho.bins(), this->_model->N_species());
-	static std::normal_distribution<double> normal_dist(0.0, 1.0);
-
-    // we first evaluate the time derivative for all the fields
-    this->_model->der_bulk_free_energy(this->_rho, rho_der);
-    for(unsigned int idx = 0; idx < this->_N_bins; idx++) {
-        for(int species = 0; species < this->_model->N_species(); species++) {
-            rho_der(idx, species) -= 2 * this->_k_laplacian * this->_cell_laplacian(this->_rho, species, idx);
-        }
-    }
-
-	// here we use a staggered grid discretisation to avoid numerical artifacts when computing the gradients
-	for(unsigned int idx = 0; idx < this->_N_bins - 1; idx++) {
-		int idx_p = (idx + 1) & this->_N_per_dim_minus_one;
-        for(int species = 0; species < this->_model->N_species(); species++) {
-			double M_idx = this->_sim_state.mobility(idx, species);
-			double M_p = this->_sim_state.mobility(idx_p, species);
-			double M_flux = 0.5 * (M_idx + M_p);
-			flux(idx, species) = M_flux * this->_cell_gradient(rho_der, species, idx);
-
-			if(_with_noise) {
-				double noise_amplitude = std::sqrt(M_flux) * _noise_factor;
-				for(std::size_t d = 0; d < dims; ++d) {
-					stochastic_flux(idx, species)[d] = noise_amplitude * normal_dist(_generator);
-				}
-			}
-        }
-    }
-
-	for(unsigned int idx = 0; idx < this->_N_bins; idx++) {
-		int idx_m = (idx - 1 + this->_N_bins) & this->_N_per_dim_minus_one;
-        for(int species = 0; species < this->_model->N_species(); species++) {
-			this->_rho(idx, species) += (this->_divergence(flux, species, idx) + this->_divergence(stochastic_flux, species, idx)) * this->_dt;
-        }
-    }
-}*/
 
 template class EulerMobilityCPU<1>;
 template class EulerMobilityCPU<2>;

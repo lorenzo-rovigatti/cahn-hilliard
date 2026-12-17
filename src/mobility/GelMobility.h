@@ -18,18 +18,18 @@ template<int dims>
 class GelMobility: public IMobility<dims> {
 public:
     GelMobility(SimulationState<dims>& state, double dt, double phi_critical, double c_0, double M_c, double beta_delta_F) :
+            IMobility<dims>(state),
             _dt(dt),
             _phi_critical(phi_critical),
             _c_0(c_0),
-            _M_c(M_c / state.user_to_internal),
-            IMobility<dims>(state) {
+            _M_c(M_c / state.user_to_internal) {
 
         _p_gel = exp(beta_delta_F) / (1.0 + exp(beta_delta_F));
 
         _gel_OP = MultiField<double>(state.mobility.bins(), 1);
         std::mt19937 generator;
         std::uniform_real_distribution<double> dist(0.0, 1.0);
-        for(unsigned int idx = 0; idx < state.mobility.bins(); idx++) {
+        for(int idx = 0; idx < state.mobility.bins(); idx++) {
             _gel_OP(idx, 0) = dist(generator) * 1e-4;
         }
 

@@ -16,9 +16,9 @@ template<int dims>
 class RegularisedMobility: public IMobility<dims> {
 public:
     RegularisedMobility(SimulationState<dims>& state, double M, double rho_min) :
-            _M(M / state.user_to_internal), 
-            _rho_min(rho_min / state.user_to_internal),
-            IMobility<dims>(state) {
+            IMobility<dims>(state),
+            _M(M / state.user_to_internal),
+            _rho_min(rho_min / state.user_to_internal) {
     }
 
     ~RegularisedMobility() {}

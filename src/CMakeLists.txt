@@ -101,39 +101,21 @@ if(OPENMP)
 	endif()
 endif(OPENMP)
 
-# the latter two define's are required to work around a known toml++ bug (see https://github.com/marzer/tomlplusplus/issues/213)
-target_compile_definitions(ch_common PRIVATE 
-	TOML_EXCEPTIONS=0
-	TOML_ENABLE_FORMATTERS=0
-	TOML_RETURN_BOOL_FROM_FOR_EACH_BROKEN=1
-	TOML_RETURN_BOOL_FROM_FOR_EACH_BROKEN_ACKNOWLEDGED=1
-)
-	
-target_link_libraries(ch_1D ch_common spdlog::spdlog fftw3)
-target_compile_definitions(ch_1D PRIVATE 
-	DIM=1
+# the latter two define's are required to work around a known toml++ bug (see https://github.com/marzer/tomlplusplus/issues/213).
+# They are PUBLIC so that they also apply to the executables, which include toml++ through main.cpp
+target_compile_definitions(ch_common PUBLIC
 	TOML_EXCEPTIONS=0
 	TOML_ENABLE_FORMATTERS=0
 	TOML_RETURN_BOOL_FROM_FOR_EACH_BROKEN=1
 	TOML_RETURN_BOOL_FROM_FOR_EACH_BROKEN_ACKNOWLEDGED=1
 )
 
-target_link_libraries(ch_2D ch_common spdlog::spdlog fftw3)
-target_compile_definitions(ch_2D PRIVATE
-	DIM=2
-	TOML_EXCEPTIONS=0
-	TOML_ENABLE_FORMATTERS=0
-	TOML_RETURN_BOOL_FROM_FOR_EACH_BROKEN=1
-	TOML_RETURN_BOOL_FROM_FOR_EACH_BROKEN_ACKNOWLEDGED=1
-)
+foreach(dim 1 2 3)
+	target_link_libraries(ch_${dim}D ch_common spdlog::spdlog fftw3)
+	target_compile_definitions(ch_${dim}D PRIVATE DIM=${dim})
+endforeach()
 
-target_link_libraries(ch_3D ch_common spdlog::spdlog fftw3)
-target_compile_definitions(ch_3D PRIVATE
-	DIM=3
-	TOML_EXCEPTIONS=0
-	TOML_ENABLE_FORMATTERS=0
-	TOML_RETURN_BOOL_FROM_FOR_EACH_BROKEN=1
-	TOML_RETURN_BOOL_FROM_FOR_EACH_BROKEN_ACKNOWLEDGED=1
-)
-
-add_compile_options(-Wall -Wextra)
+# warnings for the host C++ code (with CUDA=ON the .cu files are compiled by nvcc and are not affected)
+foreach(target ch_common ch_1D ch_2D ch_3D)
+	target_compile_options(${target} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra -Wno-unused-parameter>)
+endforeach()

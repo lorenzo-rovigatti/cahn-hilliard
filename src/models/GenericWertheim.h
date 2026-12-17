@@ -199,6 +199,7 @@ private:
 	};
 
 	std::pair<int, int> _parse_interaction(std::string int_string, std::string context);
+	const toml::table &_as_table(const toml::node &elem, const std::string &array_name);
 	void _initial_X_guess(const SpeciesView<double> &rhos, double *Xs) const;
 	bool _solve_X_newton(const SpeciesView<double> &rhos, double *Xs, XSolverWorkspace &ws) const;
 	void _solve_X_fixed_point(const SpeciesView<double> &rhos, double *Xs) const;

@@ -16,8 +16,8 @@ template<int dims>
 class FreeEnergyMobility: public IMobility<dims> {
 public:
     FreeEnergyMobility(SimulationState<dims>& state, double M0) :
-            _M0(M0 / state.user_to_internal), 
-            IMobility<dims>(state) {
+            IMobility<dims>(state),
+            _M0(M0 / state.user_to_internal) {
     }
 
     ~FreeEnergyMobility() {}
