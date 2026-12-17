@@ -118,6 +118,20 @@ def test_wertheim(tmp_path, name, integrator, mobility):
     check_agreement(*run_cpu_and_gpu(tmp_path, WERTHEIM_DIM, case.n_species, make_config))
 
 
+@pytest.mark.parametrize("name", ["generic", "saleh"])
+def test_single_precision_inverse_fft(tmp_path, name):
+    """The opt-in single-precision inverse transform of the CUDA pseudospectral integrator."""
+    case = CASES[name]
+
+    def make_config(use_cuda):
+        return case.toml(
+            N=N_PER_DIM[WERTHEIM_DIM], steps=WERTHEIM_STEPS, dt=1e-6, initial_density=case.rho, use_CUDA=use_cuda,
+            integrator='"pseudospectral"', pseudospectral="{ single_precision_inverse_fft = true }",
+        )
+
+    check_agreement(*run_cpu_and_gpu(tmp_path, WERTHEIM_DIM, case.n_species, make_config))
+
+
 @pytest.mark.parametrize("integrator", ["euler", "pseudospectral"])
 def test_zero_density_species(tmp_path, integrator):
     """A species with zero density must stay zero on the GPU too, without generating NaNs."""

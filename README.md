@@ -187,6 +187,7 @@ where `h` is the corresponding value in `species_AC_chemical_potential`, i.e. th
 ### S splitting parameter for pseudospectral integrators
 - Key: `pseudospectral.S` (double, optional, default `0.0`)
 - Key: `pseudospectral.use_dealias` (bool, optional, default `false`): apply the two-thirds spectral dealiasing filter.
+- Key: `pseudospectral.single_precision_inverse_fft` (bool, optional, default `false`, CUDA only): compute the inverse transform that yields the real-space densities in single precision, while the Fourier-space densities, which carry the state of the simulation, stay in double precision. On consumer GPUs double-precision transforms are much slower, so this can almost halve the cost of a step. The round-off is relative to the largest densities, so in strongly phase-separated systems the relative accuracy of the low (gas-phase) densities degrades roughly as `1e-7` times the density contrast.
 - Role: `S` is a linear splitting parameter used in the semi-implicit spectral update. The pseudospectral integrator advances the Fourier components using a denominator of the form
 
   denom = 1 + dt * M * (S * k^2 + 2 * k_laplacian * k^4)

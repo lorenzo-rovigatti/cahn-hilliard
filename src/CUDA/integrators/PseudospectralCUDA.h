@@ -27,8 +27,14 @@ public:
 
 private:
     int _hat_vector_size;
-    cufftFieldComplex *_d_rho_hat = nullptr, *_d_rho_hat_copy;
+    cufftFieldComplex *_d_rho_hat = nullptr, *_d_rho_hat_copy = nullptr;
 	cufftComplex *_d_f_der_hat = nullptr;
+	/// if true (and the fields are stored in double precision) the inverse transform rho_hat -> rho is carried
+	/// out in single precision (pseudospectral.single_precision_inverse_fft); rho_hat, which carries the state of the
+	/// simulation, stays in double precision
+	bool _single_precision_inverse = false;
+	cufftComplex *_d_rho_hat_copy_f = nullptr;
+	float *_d_rho_f = nullptr;
 	float *_d_sqr_wave_vectors = nullptr; 
 	float *_d_dealiaser = nullptr;
 

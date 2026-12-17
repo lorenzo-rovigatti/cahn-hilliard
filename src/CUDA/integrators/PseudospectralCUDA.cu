@@ -51,7 +51,23 @@ __device__ cufftFieldComplex operator/(const cufftFieldComplex &lhs, const float
     return cufftFieldComplex({lhs.x / rhs, lhs.y / rhs});
 }
 
-__global__ void _integrate_fft_kernel(cufftFieldComplex *rho_hat, cufftFieldComplex *rho_hat_for_inverse_transform, cufftComplex *f_der_hat, float *sqr_wave_vectors, float *dealiaser, float dt, float M, float k_laplacian, int hat_vector_size) {
+__device__ inline void _store(cufftFieldComplex &dst, const cufftFieldComplex &src) {
+    dst = src;
+}
+
+#ifndef CUDA_FIELD_FLOAT
+__device__ inline void _store(cufftComplex &dst, const cufftFieldComplex &src) {
+    dst = make_cuComplex((float) src.x, (float) src.y);
+}
+#endif /* CUDA_FIELD_FLOAT */
+
+__global__ void _float_to_field_kernel(const float *src, field_type *dst, int size) {
+    if(IND >= size) return;
+    dst[IND] = (field_type) src[IND];
+}
+
+template<typename inverse_complex>
+__global__ void _integrate_fft_kernel(cufftFieldComplex *rho_hat, inverse_complex *rho_hat_for_inverse_transform, cufftComplex *f_der_hat, float *sqr_wave_vectors, float *dealiaser, float dt, float M, float k_laplacian, int hat_vector_size) {
     if(IND >= hat_vector_size) return;
 
     float k2 = sqr_wave_vectors[IND];
@@ -62,7 +78,7 @@ __global__ void _integrate_fft_kernel(cufftFieldComplex *rho_hat, cufftFieldComp
     float denom = 1.f + dt * M * (c_splitting_S[0] * k2 + 2.f * c_k_laplacian[species] * k4);
 	cufftFieldComplex new_rho_hat = (rho_hat[IND] - dt * M * k2 * (f_der_hat_dealiased - rho_hat[IND] * c_splitting_S[0]) ) / denom;
     rho_hat[IND] = new_rho_hat;
-    rho_hat_for_inverse_transform[IND] = new_rho_hat / c_size[0];
+    _store(rho_hat_for_inverse_transform[IND], new_rho_hat / c_size[0]);
 }
 
 // This version below does not use the operator overloads defined above and make everything explicit
@@ -119,6 +135,16 @@ PseudospectralCUDA<dims>::PseudospectralCUDA(SimulationState<dims> &sim_state, F
     splitting_S *= std::pow(sim_state.user_to_internal, 3); // proportional to m^3
     CUDA_SAFE_CALL(cudaMemcpyToSymbol(c_splitting_S, &splitting_S, sizeof(float)));
 
+#ifndef CUDA_FIELD_FLOAT
+    // double-precision transforms are much slower than single-precision ones on most consumer GPUs. If requested, the
+    // real-space density (used to compute the single-precision chemical potential and for output) is obtained with a
+    // single-precision transform, while rho_hat, which carries the state of the simulation, stays double. The
+    // round-off of the transform is relative to the largest densities, so low densities (e.g. in the gas phase of a
+    // phase-separated system) lose relative accuracy in proportion to the density contrast: hence it is opt-in
+    _single_precision_inverse = this->template _config_optional_value<bool>(config, "pseudospectral.single_precision_inverse_fft", false);
+#endif
+    this->info("The inverse transform rho_hat -> rho is computed in {} precision", (sizeof(field_type) == sizeof(float) || _single_precision_inverse) ? "single" : "double");
+
     // Prepare the arrays needed for the FFT-based integration
     std::array<int, dims> reciprocal_n;
     reciprocal_n.fill(this->_N_per_dim);
@@ -136,7 +162,13 @@ PseudospectralCUDA<dims>::PseudospectralCUDA(SimulationState<dims> &sim_state, F
     CUDA_SAFE_CALL(cudaMemcpyToSymbol(c_k_laplacian, k_laplacian.data(), k_laplacian.size() * sizeof(float)));
 
     CUDA_SAFE_CALL(cudaMalloc((void **) &_d_rho_hat, sizeof(cufftFieldComplex) * _hat_vector_size));
-    CUDA_SAFE_CALL(cudaMalloc((void **) &_d_rho_hat_copy, sizeof(cufftFieldComplex) * _hat_vector_size));
+    if(_single_precision_inverse) {
+        CUDA_SAFE_CALL(cudaMalloc((void **) &_d_rho_hat_copy_f, sizeof(cufftComplex) * _hat_vector_size));
+        CUDA_SAFE_CALL(cudaMalloc((void **) &_d_rho_f, sizeof(float) * this->_grid_size));
+    }
+    else {
+        CUDA_SAFE_CALL(cudaMalloc((void **) &_d_rho_hat_copy, sizeof(cufftFieldComplex) * _hat_vector_size));
+    }
     CUDA_SAFE_CALL(cudaMalloc((void **) &_d_f_der_hat, sizeof(cufftComplex) * _hat_vector_size));
     CUDA_SAFE_CALL(cudaMalloc((void **) &_d_sqr_wave_vectors, sizeof(float) * _hat_vector_size));
     CUDA_SAFE_CALL(cudaMalloc((void **) &_d_dealiaser, sizeof(float) * _hat_vector_size));
@@ -211,8 +243,9 @@ PseudospectralCUDA<dims>::PseudospectralCUDA(SimulationState<dims> &sim_state, F
 #ifdef CUDA_FIELD_FLOAT
     CUFFT_CALL(cufftPlanMany(&_d_rho_inverse_plan, dims, reciprocal_n.data(), nullptr, 1, 0, nullptr, 1, 0, CUFFT_C2R, model->N_species()));
 #else
-    CUFFT_CALL(cufftPlanMany(&_d_rho_inverse_plan, dims, reciprocal_n.data(), nullptr, 1, 0, nullptr, 1, 0, CUFFT_Z2D, model->N_species()));
-#endif 
+    cufftType inverse_type = _single_precision_inverse ? CUFFT_C2R : CUFFT_Z2D;
+    CUFFT_CALL(cufftPlanMany(&_d_rho_inverse_plan, dims, reciprocal_n.data(), nullptr, 1, 0, nullptr, 1, 0, inverse_type, model->N_species()));
+#endif
     CUFFT_CALL(cufftPlanMany(&_d_f_der_plan, dims, reciprocal_n.data(), nullptr, 1, 0, nullptr, 1, 0, CUFFT_R2C, model->N_species()));
 
     // Prepare the plan for the forward transform of rho and perform it once
@@ -231,8 +264,14 @@ template<int dims>
 PseudospectralCUDA<dims>::~PseudospectralCUDA() {
     if(_d_rho_hat != nullptr) {
 		CUDA_SAFE_CALL(cudaFree(_d_rho_hat));
-		CUDA_SAFE_CALL(cudaFree(_d_rho_hat_copy));
 		CUFFT_CALL(cufftDestroy(_d_rho_inverse_plan));
+	}
+	if(_d_rho_hat_copy != nullptr) {
+		CUDA_SAFE_CALL(cudaFree(_d_rho_hat_copy));
+	}
+	if(_d_rho_hat_copy_f != nullptr) {
+		CUDA_SAFE_CALL(cudaFree(_d_rho_hat_copy_f));
+		CUDA_SAFE_CALL(cudaFree(_d_rho_f));
 	}
 	if(_d_f_der_hat != nullptr) {
 		CUDA_SAFE_CALL(cudaFree(_d_f_der_hat));
@@ -253,14 +292,21 @@ void PseudospectralCUDA<dims>::evolve() {
     CUFFT_CALL(cufftExecR2C(_d_f_der_plan, this->_d_rho_der, _d_f_der_hat));
 
     double M = this->_sim_state.mobility(0, 0); // constant mobility
-    const int blocks = this->_grid_size / BLOCK_SIZE + 1;
-    _integrate_fft_kernel<<<blocks, BLOCK_SIZE>>>(_d_rho_hat, _d_rho_hat_copy, _d_f_der_hat, _d_sqr_wave_vectors, this->_d_dealiaser, this->_dt, M, this->_k_laplacian[0], this->_hat_vector_size);
-
+    const int hat_blocks = this->_hat_vector_size / BLOCK_SIZE + 1;
+    if(_single_precision_inverse) {
+        _integrate_fft_kernel<<<hat_blocks, BLOCK_SIZE>>>(_d_rho_hat, _d_rho_hat_copy_f, _d_f_der_hat, _d_sqr_wave_vectors, this->_d_dealiaser, this->_dt, M, this->_k_laplacian[0], this->_hat_vector_size);
+        CUFFT_CALL(cufftExecC2R(_d_rho_inverse_plan, _d_rho_hat_copy_f, _d_rho_f));
+        const int blocks = this->_grid_size / BLOCK_SIZE + 1;
+        _float_to_field_kernel<<<blocks, BLOCK_SIZE>>>(_d_rho_f, this->_d_rho, this->_grid_size);
+    }
+    else {
+        _integrate_fft_kernel<<<hat_blocks, BLOCK_SIZE>>>(_d_rho_hat, _d_rho_hat_copy, _d_f_der_hat, _d_sqr_wave_vectors, this->_d_dealiaser, this->_dt, M, this->_k_laplacian[0], this->_hat_vector_size);
 #ifdef CUDA_FIELD_FLOAT
-    CUFFT_CALL(cufftExecC2R(_d_rho_inverse_plan, _d_rho_hat_copy, this->_d_rho));
+        CUFFT_CALL(cufftExecC2R(_d_rho_inverse_plan, _d_rho_hat_copy, this->_d_rho));
 #else
-    CUFFT_CALL(cufftExecZ2D(_d_rho_inverse_plan, _d_rho_hat_copy, this->_d_rho));
+        CUFFT_CALL(cufftExecZ2D(_d_rho_inverse_plan, _d_rho_hat_copy, this->_d_rho));
 #endif
+    }
 
     this->_output_ready = false;
 }
