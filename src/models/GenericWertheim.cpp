@@ -145,35 +145,36 @@ GenericWertheim::GenericWertheim(toml::table &config) :
 
 #ifndef NOCUDA
 	if(this->_use_CUDA) {
-		// convert between CPU and CUDA data structures
+		// convert between CPU and CUDA data structures. On the GPU patches are always referred to by their
+		// compact index (their position in _unique_patch_ids)
+		const int N_unique = _unique_patch_ids.size();
+		if(N_unique > GW_MAX_UNIQUE_PATCHES) {
+			critical("CUDA simulations support at most {} distinct patch types, found {}", GW_MAX_UNIQUE_PATCHES, N_unique);
+		}
+		if(N_species() > MAX_N_SPECIES) {
+			critical("CUDA simulations support at most {} species, found {}", MAX_N_SPECIES, N_species());
+		}
 
-		// each ushort2 stores a unique patch and its associated multiplicity (as the x and y components, respectively)
-		std::vector<ushort2> species_patches(_N_patches * N_species(), {0, 0});
+		// each ushort2 stores a unique patch (compact index) and its multiplicity (as the x and y components, respectively)
+		std::vector<ushort2> species_patches(N_unique * N_species(), {0, 0});
 		for(auto &species : _species) {
 			for(int i = 0; i < species.N_unique_patches; i++) {
 				auto &patch = species.unique_patches[i];
-				ushort2 p({(ushort) patch.idx, (ushort) patch.multiplicity});
-				species_patches[species.idx * _N_patches + i] = p;
+				ushort2 p({(ushort) compact_idx[patch.idx], (ushort) patch.multiplicity});
+				species_patches[species.idx * N_unique + i] = p;
 			}
 		}
 
-		// N_patches x m_max, stores the interacting species for each unique patch
-		std::vector<int> interacting_species(_N_patches * MAX_PATCH_INTERACTIONS, -1);
-		// N_patches x m_max x N_patches , stores the unique patches interacting with each unique patch
-		std::vector<ushort2> interacting_patches(_N_patches * _N_patches * MAX_PATCH_INTERACTIONS);
-		for(auto &patch : _unique_patch_ids) {
-			for(int j = 0; j < _unique_patch_interactions[patch].size(); j++) {
-				auto &interaction = _unique_patch_interactions[patch][j];
-				interacting_species[patch * MAX_PATCH_INTERACTIONS + j] = interaction.species;
-				for(int k = 0; k < interaction.patches.size(); k++) {
-					auto &other_patch = interaction.patches[k];
-					ushort2 p({(ushort) other_patch.idx, (ushort) other_patch.multiplicity});
-					interacting_patches[patch * _N_patches * MAX_PATCH_INTERACTIONS + j * _N_patches + k] = p;
-				}
+		// dense version of _compact_terms: the mass-action equations read X_i = 1 / (1 + sum_j W_ij X_j), with
+		// W_ij = sum_s rho_s C[s][i][j]
+		std::vector<double> C(N_species() * N_unique * N_unique, 0.0);
+		for(int i = 0; i < N_unique; i++) {
+			for(const auto &t : _compact_terms[i]) {
+				C[(t.species * N_unique + i) * N_unique + t.other] += t.coeff;
 			}
 		}
 
-		init_generic_wertheim_symbols(N_species(), _N_patches, _unique_patch_ids, species_patches, interacting_species, interacting_patches, _B2, _delta);
+		init_generic_wertheim_symbols(N_species(), N_unique, species_patches, C, _B2);
 	}
 #endif
 }

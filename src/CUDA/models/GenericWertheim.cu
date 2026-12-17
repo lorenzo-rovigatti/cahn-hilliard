@@ -3,43 +3,186 @@
 #include <stdio.h>
 
 __constant__ int c_N_species[1];
-__constant__ int c_N_patches[1];
 __constant__ int c_N_unique_patches[1];
+/// C[s][i][j], padded to GW_MAX_UNIQUE_PATCHES x GW_MAX_UNIQUE_PATCHES for each species (see init_generic_wertheim_symbols)
+__constant__ float c_C[MAX_N_SPECIES * GW_MAX_UNIQUE_PATCHES * GW_MAX_UNIQUE_PATCHES];
 
-__global__ void _generic_wertheim_update_X(field_type *rho, int grid_size, int *unique_patch_ids, 
-	int *interacting_species, ushort2 *interacting_patches, float *delta, float *X) {
-	if(IND >= grid_size) return;
+/**
+ * Solves the NP x NP system A x = b in place (b is overwritten with x) by Gaussian elimination with partial pivoting.
+ * All the loops have compile-time bounds and are unrolled, so that A and b can live in registers: the pivot row is
+ * brought into place with a sequence of conditional swaps rather than by indexing with a run-time row index.
+ * Returns false if the matrix is (numerically) singular.
+ */
+template<int NP>
+__device__ bool _solve_dense(float (&A)[NP][NP], float (&b)[NP]) {
+	#pragma unroll
+	for(int col = 0; col < NP; col++) {
+		#pragma unroll
+		for(int row = col + 1; row < NP; row++) {
+			if(fabsf(A[row][col]) > fabsf(A[col][col])) {
+				#pragma unroll
+				for(int k = 0; k < NP; k++) {
+					float tmp = A[col][k];
+					A[col][k] = A[row][k];
+					A[row][k] = tmp;
+				}
+				float tmp = b[col];
+				b[col] = b[row];
+				b[row] = tmp;
+			}
+		}
+		if(!(fabsf(A[col][col]) > 1e-30f)) { // also catches NaNs
+			return false;
+		}
+		float inv_pivot = 1.f / A[col][col];
+		#pragma unroll
+		for(int row = col + 1; row < NP; row++) {
+			float factor = A[row][col] * inv_pivot;
+			#pragma unroll
+			for(int k = col; k < NP; k++) {
+				A[row][k] -= factor * A[col][k];
+			}
+			b[row] -= factor * b[col];
+		}
+	}
+	#pragma unroll
+	for(int row = NP - 1; row >= 0; row--) {
+		float sum = b[row];
+		#pragma unroll
+		for(int k = row + 1; k < NP; k++) {
+			sum -= A[row][k] * b[k];
+		}
+		b[row] = sum / A[row][row];
+	}
+	return true;
+}
 
-	float tolerance = 1e-6f;
-	int max_iter = 10000;
+/**
+ * Solves the mass-action equations X_i (1 + sum_j W_ij X_j) = 1 of a cell, with W_ij = sum_s rho_s C[s][i][j], using
+ * Newton's method (see GenericWertheim::_solve_X_newton for the CPU version). NP >= N_unique_patches is a compile-time
+ * size: the extra patches i >= N_unique_patches have W_ij = W_ji = 0 and X_i = 1, and do not affect the others.
+ *
+ * X is stored as X[i * grid_size + cell], with i the compact patch index. If cold_start is true the content of X is
+ * ignored and the iteration starts from the solution of the single-patch problem.
+ */
+template<int NP>
+__global__ void _generic_wertheim_newton_X(const field_type *rho, int grid_size, float *X, bool cold_start) {
+	const int cell = IND;
+	if(cell >= grid_size) return;
 
-	for(int iter = 0; iter < max_iter; iter++) {
-		float max_delta = 0.f;
+	// relative to X. Convergence is quadratic, so the error after the last step is O(tolerance^2): smaller than the
+	// float round-off
+	const float tolerance = 1e-5f;
+	const int max_iter = 50;
+	const int n = c_N_unique_patches[0];
 
-		for(int i = 0; i < c_N_unique_patches[0]; i++) {
-			int patch = unique_patch_ids[i];
-			float sum = 0.f;
-			for(int j = 0; j < MAX_PATCH_INTERACTIONS; j++) {
-				int species = interacting_species[patch * MAX_PATCH_INTERACTIONS + j];
-				if(species != -1) {
-					float rho_species = rho[species * grid_size + IND];
-					for(int k = 0; k < c_N_patches[0]; k++) {
-						ushort2 other_patch = interacting_patches[patch * c_N_patches[0] * MAX_PATCH_INTERACTIONS + j * c_N_patches[0] + k];
-						float int_delta = delta[patch * c_N_patches[0] + other_patch.x];
-						float patch_X = X[other_patch.x * grid_size + IND];
-						sum += other_patch.y * rho_species * patch_X * int_delta;
-					}
+	float W[NP][NP];
+	#pragma unroll
+	for(int i = 0; i < NP; i++) {
+		#pragma unroll
+		for(int j = 0; j < NP; j++) {
+			W[i][j] = 0.f;
+		}
+	}
+	for(int s = 0; s < c_N_species[0]; s++) {
+		const float rho_s = (float) rho[s * grid_size + cell];
+		if(rho_s != 0.f) {
+			#pragma unroll
+			for(int i = 0; i < NP; i++) {
+				#pragma unroll
+				for(int j = 0; j < NP; j++) {
+					W[i][j] += rho_s * c_C[(s * GW_MAX_UNIQUE_PATCHES + i) * GW_MAX_UNIQUE_PATCHES + j];
 				}
 			}
+		}
+	}
 
-			float new_X = 1.f / (1.f + sum);
-			float patch_X = X[patch * grid_size + IND];
-			max_delta = max(max_delta, fabs(new_X - patch_X));
-			X[patch * grid_size + IND] = new_X;
+	// initial guess (also used to restart the fixed-point fallback): X = 1 / (1 + a X), with a = sum_j W_ij
+	float guess[NP];
+	#pragma unroll
+	for(int i = 0; i < NP; i++) {
+		float a = 0.f;
+		#pragma unroll
+		for(int j = 0; j < NP; j++) {
+			a += W[i][j];
+		}
+		guess[i] = (a > 0.f) ? 2.f / (1.f + sqrtf(1.f + 4.f * a)) : 1.f;
+	}
+
+	float x[NP];
+	#pragma unroll
+	for(int i = 0; i < NP; i++) {
+		x[i] = (i < n && !cold_start) ? X[i * grid_size + cell] : guess[i];
+	}
+
+	bool converged = false;
+	for(int iter = 0; iter < max_iter && !converged; iter++) {
+		float A[NP][NP], b[NP];
+		#pragma unroll
+		for(int i = 0; i < NP; i++) {
+			float sum = 0.f;
+			#pragma unroll
+			for(int j = 0; j < NP; j++) {
+				sum += W[i][j] * x[j];
+				A[i][j] = x[i] * W[i][j];
+			}
+			A[i][i] += 1.f + sum;
+			b[i] = 1.f - x[i] * (1.f + sum); // -F
 		}
 
-		if(max_delta < tolerance) {
-			return;
+		if(!_solve_dense<NP>(A, b)) {
+			break;
+		}
+
+		// shorten the step so that X stays positive
+		float alpha = 1.f;
+		#pragma unroll
+		for(int i = 0; i < NP; i++) {
+			if(x[i] + b[i] <= 0.f) {
+				alpha = fminf(alpha, -0.5f * x[i] / b[i]);
+			}
+		}
+
+		converged = (alpha == 1.f);
+		#pragma unroll
+		for(int i = 0; i < NP; i++) {
+			float step = alpha * b[i];
+			if(!(fabsf(step) <= tolerance * x[i])) { // also catches NaNs
+				converged = false;
+			}
+			x[i] = fminf(x[i] + step, 1.f);
+		}
+	}
+
+	if(!converged) {
+		// fallback: plain fixed-point iteration, starting from the initial guess
+		#pragma unroll
+		for(int i = 0; i < NP; i++) {
+			x[i] = guess[i];
+		}
+		for(int iter = 0; iter < 10000; iter++) {
+			float max_delta = 0.f;
+			#pragma unroll
+			for(int i = 0; i < NP; i++) {
+				float sum = 0.f;
+				#pragma unroll
+				for(int j = 0; j < NP; j++) {
+					sum += W[i][j] * x[j];
+				}
+				float new_X = 1.f / (1.f + sum);
+				max_delta = fmaxf(max_delta, fabsf(new_X - x[i]));
+				x[i] = new_X;
+			}
+			if(max_delta < 1e-6f) {
+				break;
+			}
+		}
+	}
+
+	#pragma unroll
+	for(int i = 0; i < NP; i++) {
+		if(i < n) {
+			X[i * grid_size + cell] = x[i];
 		}
 	}
 }
@@ -53,7 +196,7 @@ __global__ void _compute_generic_wertheim_der_bulk_free_energy(field_type *rho, 
 
 	float rho_species = (float) rho[species * grid_size + rel_idx];
 	if(rho_species == 0.f) {
-		// same convention as the CPU implementation
+		// the chemical potential of a species with zero density is not defined: we set it to zero, as the CPU version does
 		rho_der[IND] = 0.f;
 		return;
 	}
@@ -65,73 +208,79 @@ __global__ void _compute_generic_wertheim_der_bulk_free_energy(field_type *rho, 
 	float der_f_ref = logf(rho_species) + B2_contrib;
 
 	float der_f_bond = 0.f;
-	for(int p = 0; p < c_N_patches[0]; p++) {
-		ushort2 patch = species_patches[species * c_N_patches[0] + p];
-		float patch_X = X[patch.x * grid_size + rel_idx];
-		der_f_bond += patch.y * logf(patch_X); 
+	for(int p = 0; p < c_N_unique_patches[0]; p++) {
+		ushort2 patch = species_patches[species * c_N_unique_patches[0] + p];
+		if(patch.y > 0) {
+			float patch_X = X[patch.x * grid_size + rel_idx];
+			der_f_bond += patch.y * logf(patch_X);
+		}
 	}
 
 	rho_der[IND] = der_f_ref + der_f_bond;
 }
 
 namespace ch {
-	int *d_unique_patch_ids;
 	float *d_B2;
-	float *d_delta;
 	ushort2 *d_species_patches;
-	int *d_interacting_species;
-	ushort2 *d_interacting_patches;
 	float *d_X = nullptr;
-	int h_N_species, h_N_patches; // needed to allocate d_X
+	int h_N_species, h_N_unique_patches; // needed to allocate d_X and to choose the kernel
 
-	void init_generic_wertheim_symbols(
-		int N_species, int N_patches, std::vector<int> &unique_patch_ids, std::vector<ushort2> &species_patches, 
-		std::vector<int> &interacting_species, std::vector<ushort2> &interacting_patches, std::vector<double> &B2, 
-		std::vector<double> &delta) {
+	void init_generic_wertheim_symbols(int N_species, int N_unique_patches, const std::vector<ushort2> &species_patches,
+		const std::vector<double> &C, const std::vector<double> &B2) {
 
 		h_N_species = N_species;
-		h_N_patches = N_patches;
-		int N_unique_patches = unique_patch_ids.size();
+		h_N_unique_patches = N_unique_patches;
 
 		CUDA_SAFE_CALL(cudaMemcpyToSymbol(c_N_species, &N_species, sizeof(int)));
-		CUDA_SAFE_CALL(cudaMemcpyToSymbol(c_N_patches, &N_patches, sizeof(int)));
 		CUDA_SAFE_CALL(cudaMemcpyToSymbol(c_N_unique_patches, &N_unique_patches, sizeof(int)));
 
-		CUDA_SAFE_CALL(cudaMalloc((void **) &d_unique_patch_ids, unique_patch_ids.size() * sizeof(int)));
-		CUDA_SAFE_CALL(cudaMemcpy(d_unique_patch_ids, unique_patch_ids.data(), unique_patch_ids.size() * sizeof(int), cudaMemcpyHostToDevice));
+		// pad C to GW_MAX_UNIQUE_PATCHES x GW_MAX_UNIQUE_PATCHES per species
+		std::vector<float> padded_C(MAX_N_SPECIES * GW_MAX_UNIQUE_PATCHES * GW_MAX_UNIQUE_PATCHES, 0.f);
+		for(int s = 0; s < N_species; s++) {
+			for(int i = 0; i < N_unique_patches; i++) {
+				for(int j = 0; j < N_unique_patches; j++) {
+					padded_C[(s * GW_MAX_UNIQUE_PATCHES + i) * GW_MAX_UNIQUE_PATCHES + j] = C[(s * N_unique_patches + i) * N_unique_patches + j];
+				}
+			}
+		}
+		CUDA_SAFE_CALL(cudaMemcpyToSymbol(c_C, padded_C.data(), padded_C.size() * sizeof(float)));
 
 		std::vector<float> B2_float(B2.begin(), B2.end());
 		CUDA_SAFE_CALL(cudaMalloc((void **) &d_B2, B2_float.size() * sizeof(float)));
 		CUDA_SAFE_CALL(cudaMemcpy(d_B2, B2_float.data(), B2_float.size() * sizeof(float), cudaMemcpyHostToDevice));
 
-		std::vector<float> delta_float(delta.begin(), delta.end());
-		CUDA_SAFE_CALL(cudaMalloc((void **) &d_delta, delta_float.size() * sizeof(float)));
-		CUDA_SAFE_CALL(cudaMemcpy(d_delta, delta_float.data(), delta_float.size() * sizeof(float), cudaMemcpyHostToDevice));
-
 		CUDA_SAFE_CALL(cudaMalloc((void **) &d_species_patches, species_patches.size() * sizeof(ushort2)));
 		CUDA_SAFE_CALL(cudaMemcpy(d_species_patches, species_patches.data(), species_patches.size() * sizeof(ushort2), cudaMemcpyHostToDevice));
+	}
 
-		CUDA_SAFE_CALL(cudaMalloc((void **) &d_interacting_species, interacting_species.size() * sizeof(int)));
-		CUDA_SAFE_CALL(cudaMemcpy(d_interacting_species, interacting_species.data(), interacting_species.size() * sizeof(int), cudaMemcpyHostToDevice));
-
-		CUDA_SAFE_CALL(cudaMalloc((void **) &d_interacting_patches, interacting_patches.size() * sizeof(ushort2)));
-		CUDA_SAFE_CALL(cudaMemcpy(d_interacting_patches, interacting_patches.data(), interacting_patches.size() * sizeof(ushort2), cudaMemcpyHostToDevice));
+	template<int NP>
+	void _launch_newton_X(field_type *rho, int grid_size, bool cold_start) {
+		const int blocks = grid_size / BLOCK_SIZE + 1;
+		_generic_wertheim_newton_X<NP><<<blocks, BLOCK_SIZE>>>(rho, grid_size, d_X, cold_start);
 	}
 
     void generic_wertheim_der_bulk_free_energy(field_type *rho, float *rho_der, int vec_size) {
 		int grid_size = vec_size / h_N_species;
-		// we allocate d_X the first time this function is called
+
+		bool cold_start = false;
 		if(d_X == nullptr) {
-			int X_size = grid_size * h_N_patches;
+			int X_size = grid_size * h_N_unique_patches;
 			CUDA_SAFE_CALL(cudaMalloc((void **) &d_X, X_size * sizeof(float)));
-			CUDA_SAFE_CALL(cudaMemset(d_X, 0, X_size * sizeof(float)));
+			cold_start = true;
 		}
 
-		// one thread for each spatial bin of the X grid, which has dimensions "bins * N_patches
-		const int X_blocks = grid_size / BLOCK_SIZE + 1;
-		_generic_wertheim_update_X<<<X_blocks, BLOCK_SIZE>>>(rho, grid_size, d_unique_patch_ids, d_interacting_species, d_interacting_patches, d_delta, d_X);
+		// the kernel is compiled for a few sizes: the smallest one that fits is used
+		switch(h_N_unique_patches) {
+		case 1: _launch_newton_X<1>(rho, grid_size, cold_start); break;
+		case 2: _launch_newton_X<2>(rho, grid_size, cold_start); break;
+		case 3: _launch_newton_X<3>(rho, grid_size, cold_start); break;
+		case 4: _launch_newton_X<4>(rho, grid_size, cold_start); break;
+		case 5: case 6: _launch_newton_X<6>(rho, grid_size, cold_start); break;
+		case 7: case 8: _launch_newton_X<8>(rho, grid_size, cold_start); break;
+		default: _launch_newton_X<GW_MAX_UNIQUE_PATCHES>(rho, grid_size, cold_start); break;
+		}
 
-		// one thread for each element of the rho grid, which has dimensions "bins * N_species"
+		// compute the derivative of the free energy
         const int c_blocks = vec_size / BLOCK_SIZE + 1;
         _compute_generic_wertheim_der_bulk_free_energy<<<c_blocks, BLOCK_SIZE>>>(rho, rho_der, vec_size, d_B2, d_species_patches, d_X);
     }
