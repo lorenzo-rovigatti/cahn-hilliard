@@ -13,6 +13,7 @@
 #include "../CUDA/models/GenericWertheim.cuh"
 #endif
 
+#include <algorithm>
 #include <numeric>
 
 namespace ch {
@@ -120,13 +121,25 @@ GenericWertheim::GenericWertheim(toml::table &config) :
 
 	// precompute terms for derivative calculations
 	_terms_per_patch.resize(_N_patches);
-	for (int patch : _unique_patch_ids) {
+	for(int patch : _unique_patch_ids) {
 		auto& out = _terms_per_patch[patch];
-		for (auto& interaction : _unique_patch_interactions[patch]) {
-			for (auto& op : interaction.patches) {
+		for(auto& interaction : _unique_patch_interactions[patch]) {
+			for(auto& op : interaction.patches) {
 				const double d = _delta[patch * _N_patches + op.idx];
 				out.push_back({interaction.species, op.idx, double(op.multiplicity) * d});
 			}
+		}
+	}
+
+	// the same terms, indexed by compact patch indices
+	std::vector<int> compact_idx(_N_patches, -1);
+	for(size_t i = 0; i < _unique_patch_ids.size(); i++) {
+		compact_idx[_unique_patch_ids[i]] = i;
+	}
+	_compact_terms.resize(_unique_patch_ids.size());
+	for(size_t i = 0; i < _unique_patch_ids.size(); i++) {
+		for(const auto &t : _terms_per_patch[_unique_patch_ids[i]]) {
+			_compact_terms[i].push_back({t.species, compact_idx[t.other_patch], t.coeff});
 		}
 	}
 
@@ -181,7 +194,129 @@ std::pair<int, int> GenericWertheim::_parse_interaction(std::string int_string, 
 	return {part_A, part_B};
 }
 
-void GenericWertheim::_update_X(const SpeciesView<double> &rhos, std::vector<double> &Xs) {
+namespace {
+
+/// Solves the n x n system A x = b in place (b is overwritten with x) by Gaussian elimination with partial pivoting.
+/// Returns false if the matrix is (numerically) singular.
+bool solve_dense(int n, double *A, double *b) {
+	for(int col = 0; col < n; col++) {
+		int pivot = col;
+		for(int row = col + 1; row < n; row++) {
+			if(std::fabs(A[row * n + col]) > std::fabs(A[pivot * n + col])) {
+				pivot = row;
+			}
+		}
+		if(!(std::fabs(A[pivot * n + col]) > 1e-300)) { // also catches NaNs
+			return false;
+		}
+		if(pivot != col) {
+			for(int k = 0; k < n; k++) {
+				std::swap(A[col * n + k], A[pivot * n + k]);
+			}
+			std::swap(b[col], b[pivot]);
+		}
+		for(int row = col + 1; row < n; row++) {
+			double factor = A[row * n + col] / A[col * n + col];
+			for(int k = col; k < n; k++) {
+				A[row * n + k] -= factor * A[col * n + k];
+			}
+			b[row] -= factor * b[col];
+		}
+	}
+	for(int row = n - 1; row >= 0; row--) {
+		double sum = b[row];
+		for(int k = row + 1; k < n; k++) {
+			sum -= A[row * n + k] * b[k];
+		}
+		b[row] = sum / A[row * n + row];
+	}
+	return true;
+}
+
+} // namespace
+
+/**
+ * Initial guess for the fractions of unbonded patches: each patch type is treated as if it bonded only to
+ * partners having its own X, i.e. X = 1 / (1 + a X) with a = sum_t rho_t coeff_t, whose solution is
+ * X = 2 / (1 + sqrt(1 + 4a)). The guess is exact for systems with a single, self-bonding patch type.
+ */
+void GenericWertheim::_initial_X_guess(const SpeciesView<double> &rhos, double *Xs) const {
+	for(size_t i = 0; i < _unique_patch_ids.size(); i++) {
+		double a = 0.0;
+		for(const auto &t : _compact_terms[i]) {
+			a += rhos[t.species] * t.coeff;
+		}
+		Xs[_unique_patch_ids[i]] = (a > 0.0) ? 2.0 / (1.0 + std::sqrt(1.0 + 4.0 * a)) : 1.0;
+	}
+}
+
+/**
+ * Solves the mass-action equations F_p(X) = X_p (1 + sum_t rho_t coeff_t X_t) - 1 = 0 with Newton's method,
+ * starting from the values contained in Xs. Steps are shortened so that the Xs stay positive, and the Xs are
+ * capped at 1. Returns false (leaving Xs untouched) if the iteration does not converge.
+ */
+bool GenericWertheim::_solve_X_newton(const SpeciesView<double> &rhos, double *Xs, XSolverWorkspace &ws) const {
+	// relative to X. Convergence is quadratic, so once a step of relative size delta has been applied the error is
+	// O(delta^2) ~ 1e-16: with warm starts most cells converge after a single step
+	constexpr double tolerance = 1e-8;
+	constexpr int max_iter = 50;
+
+	const int n = _unique_patch_ids.size();
+	ws.prepare(n, _N_patches);
+	double *X = ws.X.data();
+	double *J = ws.J.data();
+	double *dX = ws.dX.data();
+
+	for(int i = 0; i < n; i++) {
+		X[i] = Xs[_unique_patch_ids[i]];
+	}
+
+	for(int iter = 0; iter < max_iter; iter++) {
+		std::fill(J, J + n * n, 0.0);
+		for(int i = 0; i < n; i++) {
+			double sum = 0.0;
+			for(const auto &t : _compact_terms[i]) {
+				const double w = rhos[t.species] * t.coeff;
+				sum += w * X[t.other];
+				J[i * n + t.other] += X[i] * w;
+			}
+			J[i * n + i] += 1.0 + sum;
+			dX[i] = 1.0 - X[i] * (1.0 + sum); // -F
+		}
+
+		if(!solve_dense(n, J, dX)) {
+			return false;
+		}
+
+		double alpha = 1.0;
+		for(int i = 0; i < n; i++) {
+			if(X[i] + dX[i] <= 0.0) {
+				alpha = std::min(alpha, -0.5 * X[i] / dX[i]);
+			}
+		}
+
+		bool converged = (alpha == 1.0);
+		for(int i = 0; i < n; i++) {
+			double step = alpha * dX[i];
+			if(!(std::fabs(step) <= tolerance * X[i])) { // also catches NaNs
+				converged = false;
+			}
+			X[i] = std::min(X[i] + step, 1.0);
+		}
+
+		if(converged) {
+			for(int i = 0; i < n; i++) {
+				Xs[_unique_patch_ids[i]] = X[i];
+			}
+			return true;
+		}
+	}
+
+	return false;
+}
+
+/// Fallback solver: plain fixed-point iteration of X_p = 1 / (1 + sum_t rho_t coeff_t X_t)
+void GenericWertheim::_solve_X_fixed_point(const SpeciesView<double> &rhos, double *Xs) const {
 	double tolerance = 1e-8;
 	int max_iter = 10000;
 
@@ -208,11 +343,22 @@ void GenericWertheim::_update_X(const SpeciesView<double> &rhos, std::vector<dou
 	}
 }
 
-double GenericWertheim::bonding_free_energy(const SpeciesView<double> &rhos) {
-	double bonding_fe = 0;
-	std::vector<double> Xs(_N_patches, 0.0);
-	_update_X(rhos, Xs);
+void GenericWertheim::_update_X(const SpeciesView<double> &rhos, double *Xs, XSolverWorkspace &ws) const {
+	if(!_solve_X_newton(rhos, Xs, ws)) {
+		_initial_X_guess(rhos, Xs);
+		_solve_X_fixed_point(rhos, Xs);
+	}
+}
 
+double GenericWertheim::bonding_free_energy(const SpeciesView<double> &rhos) {
+	thread_local XSolverWorkspace ws; // scratch space only, no state is carried between calls
+	ws.prepare(_unique_patch_ids.size(), _N_patches);
+	std::fill(ws.X_full.begin(), ws.X_full.end(), 1.0);
+	double *Xs = ws.X_full.data();
+	_initial_X_guess(rhos, Xs);
+	_update_X(rhos, Xs, ws);
+
+	double bonding_fe = 0;
 	for(auto &species : _species) {
 		double species_fe = 0;
 		for(auto &patch : species.unique_patches) {
@@ -242,40 +388,53 @@ double GenericWertheim::bulk_free_energy(const SpeciesView<double> &rhos) {
 }
 
 void GenericWertheim::der_bulk_free_energy(const MultiField<double> &rho, MultiField<double> &rho_der) {
-	static std::vector<double> log_Xs(_N_patches, 0.0);
-	if(_all_Xs.empty()) {
-		_all_Xs.resize(rho.bins(), std::vector<double>(_N_patches, 1.0));
+	const int N_bins = rho.bins();
+	const int N_s = N_species();
+	// the first time around (or if the grid changes) there is no previous solution to start from
+	const bool cold_start = (_all_Xs.size() != (size_t) N_bins * _N_patches);
+	if(cold_start) {
+		_all_Xs.assign((size_t) N_bins * _N_patches, 1.0);
 	}
 
-	for(unsigned int idx = 0; idx < rho.bins(); idx++) {
-		auto rhos = rho.species_view(idx);
-		std::vector<double> &Xs = _all_Xs[idx];
-		_update_X(rhos, Xs);
-		// precompute log(Xs) for efficiency
-		for(int i = 0; i < _N_patches; i++) {
-			log_Xs[i] = std::log(Xs[i]);
+	#pragma omp parallel
+	{
+		XSolverWorkspace ws;
+		std::vector<double> log_Xs(_N_patches, 0.0);
+
+		#pragma omp for schedule(static)
+		for(int idx = 0; idx < N_bins; idx++) {
+			auto rhos = rho.species_view(idx);
+			double *Xs = _all_Xs.data() + (size_t) idx * _N_patches;
+			if(cold_start) {
+				_initial_X_guess(rhos, Xs);
+			}
+			_update_X(rhos, Xs, ws);
+			// precompute log(Xs) for efficiency
+			for(int patch : _unique_patch_ids) {
+				log_Xs[patch] = std::log(Xs[patch]);
+			}
+			for(int species = 0; species < N_s; species++) {
+				// early return if the species has zero density
+				if(rhos[species] != 0.) {
+					double B2_contrib = 0.;
+					for(int other_species = 0; other_species < N_s; other_species++) {
+						B2_contrib += 2.0 * rhos[other_species] * _B2[species * N_s + other_species];
+					}
+					double der_f_ref = std::log(rhos[species]) + _log_density_conversion_factor + B2_contrib;
+					
+					double der_f_bond = 0.0;
+					for(auto &patch : _species[species].unique_patches) {
+						der_f_bond += patch.multiplicity * log_Xs[patch.idx];
+					}
+					rho_der(idx, species) = der_f_ref + der_f_bond;
+				}
+				else {
+					// avoid leaving stale values behind; the CUDA implementation uses the same convention
+					rho_der(idx, species) = 0.;
+				}
+			}
 		}
-        for(int species = 0; species < N_species(); species++) {
-			// early return if the species has zero density
-			if(rhos[species] != 0.) {
-				double B2_contrib = 0.;
-				for(int other_species = 0; other_species < N_species(); other_species++) {
-					B2_contrib += 2.0 * rhos[other_species] * _B2[species * N_species() + other_species];
-				}
-				double der_f_ref = std::log(rhos[species]) + _log_density_conversion_factor + B2_contrib;
-				
-				double der_f_bond = 0.0;
-				for(auto &patch : _species[species].unique_patches) {
-					der_f_bond += patch.multiplicity * log_Xs[patch.idx];
-				}
-				rho_der(idx, species) = der_f_ref + der_f_bond;
-			}
-			else {
-				// avoid leaving stale values behind; the CUDA implementation uses the same convention
-				rho_der(idx, species) = 0.;
-			}
-        }
-    }
+	}
 }
 
 void GenericWertheim::der_bulk_free_energy(field_type *rho, float *rho_der, int vec_size) {
@@ -285,9 +444,11 @@ void GenericWertheim::der_bulk_free_energy(field_type *rho, float *rho_der, int 
 }
 
 void GenericWertheim::set_mobility(const MultiField<double> &rho, double M0, MultiField<double> &mobility) {
-    for(unsigned int idx = 0; idx < rho.bins(); idx++) {
+	const int N_bins = rho.bins();
+	#pragma omp parallel for schedule(static)
+	for(int idx = 0; idx < N_bins; idx++) {
 		auto rhos = rho.species_view(idx);
-		std::vector<double> &Xs = _all_Xs[idx];
+		const double *Xs = _all_Xs.data() + (size_t) idx * _N_patches;
 		for(int species = 0; species < N_species(); species++) {
 			double D = M0;
 			for(auto &patch : _species[species].unique_patches) {

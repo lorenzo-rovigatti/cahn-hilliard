@@ -7,11 +7,14 @@
 
 #include "PseudospectralCPU.h"
 
+#include "../utils/fftw_threads.h"
+
 namespace ch {
 
 template<int dims>
 PseudospectralCPU<dims>::PseudospectralCPU(SimulationState<dims> &sim_state, FreeEnergyModel *model, toml::table &config) : 
         Integrator<dims>(sim_state, model, config) {
+    utils::init_fftw_threads();
 
     _reciprocal_n.fill(this->_N_per_dim);
     hat_grid_size = _reciprocal_n[dims - 1] / 2 + 1; 
@@ -110,13 +113,15 @@ PseudospectralCPU<dims>::~PseudospectralCPU() {
 
 template<int dims>
 void PseudospectralCPU<dims>::evolve() {
-    static double M = this->_sim_state.mobility(0, 0); // constant mobility
+    const double M = this->_sim_state.mobility(0, 0); // constant mobility
 
     this->_model->der_bulk_free_energy(this->_rho, f_der);
 
     fftw_execute(f_der_plan); // transform f_der into f_der_hat
 
-    for(unsigned int k_idx = 0; k_idx < rho_hat.size(); k_idx++) {
+    const int hat_size = rho_hat.size();
+    #pragma omp parallel for schedule(static)
+    for(int k_idx = 0; k_idx < hat_size; k_idx++) {
         if(use_dealias) {
             f_der_hat[k_idx] *= dealiaser[k_idx];
         }

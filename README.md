@@ -13,6 +13,8 @@ Compilation requires CMake. Follow these steps to compile the code:
 
 At the end of the process the executables `ch_1D`, `ch_2D`, and `ch_3D` will be placed in the `build/bin` folder.
 
+If OpenMP is available, the CPU code (free energy models, integrators, mobilities and the averages printed to `energy.dat`) is multithreaded, and so are FFTW transforms when `fftw3_omp` is found. Use the `OMP_NUM_THREADS` environment variable to set the number of threads, or pass `-DOPENMP=OFF` to `cmake` to compile without OpenMP. Printed averages are summed in a thread-dependent order, so their last digits may change with the number of threads.
+
 ## Tests
 
 The tests are written in Python (they need `pytest` and `numpy`) and run the compiled binaries. From the repository root, run `pytest` to test the binaries in `build/bin`, or `CH_BUILD_DIR=/path/to/build pytest` to test those of another build directory. Running `ctest` inside a build directory tests the binaries of that directory.

@@ -68,7 +68,9 @@
  }
  
  void RicciWertheim::der_bulk_free_energy(const MultiField<double> &rho, MultiField<double> &rho_der) {
-	 for(unsigned int idx = 0; idx < rho.bins(); idx++) {
+	 const int N_bins = rho.bins();
+	 #pragma omp parallel for schedule(static)
+	 for(int idx = 0; idx < N_bins; idx++) {
 		 for(int species = 0; species < N_species(); species++) {
 			auto rhos = rho.species_view(idx);
 			if(rhos[species] != 0.) {

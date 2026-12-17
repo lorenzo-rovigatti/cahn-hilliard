@@ -27,7 +27,9 @@ private:
     bool _with_noise = false;
     double _noise_factor = 0.0;
     std::mt19937 _generator;
-    
+    std::normal_distribution<double> _normal_dist{0.0, 1.0};
+    MultiField<double> _mu;
+    MultiField<Gradient<dims>> _flux, _stochastic_flux;
 };
 
 } /* namespace ch */

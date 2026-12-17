@@ -44,7 +44,9 @@ int Landau::N_species() {
 }
 
 void Landau::der_bulk_free_energy(const MultiField<double> &rho, MultiField<double> &rho_der) {
-	for(unsigned int idx = 0; idx < rho.bins(); idx++) {
+	const int N_bins = rho.bins();
+	#pragma omp parallel for schedule(static)
+	for(int idx = 0; idx < N_bins; idx++) {
         for(int species = 0; species < N_species(); species++) {
 			double op = rho.species_view(idx)[0];
             rho_der(idx, species) = -_epsilon * op + op * op * op;

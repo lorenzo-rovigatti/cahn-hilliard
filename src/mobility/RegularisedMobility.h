@@ -24,7 +24,9 @@ public:
     ~RegularisedMobility() {}
 
     void update_mobility() override {
-        for(unsigned int idx = 0; idx < this->_sim_state.rho.bins(); idx++) {
+        const int N_bins = this->_sim_state.rho.bins();
+        #pragma omp parallel for schedule(static)
+        for(int idx = 0; idx < N_bins; idx++) {
             for(int species = 0; species < this->_sim_state.rho.species(); species++) {
                 double M = _M * this->_sim_state.rho(idx, species) / (this->_sim_state.rho(idx, species) + _rho_min);
                 this->_sim_state.mobility(idx, species) = M;

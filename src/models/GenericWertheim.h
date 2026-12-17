@@ -168,12 +168,41 @@ private:
 	std::vector<double> _B2;
 	/// Total number of distinct patch types in the system
 	int _N_patches = 0;
-	/// Preallocated storage for mass-action equation solutions
-	std::vector<std::vector<double>> _all_Xs;
+	/**
+	 * Same content as _terms_per_patch, but indexed by the position of the patch in _unique_patch_ids
+	 * (the "compact" index), with other_patch also stored as a compact index. Used by the Newton solver.
+	 */
+	struct CompactTerm {
+		int species;
+		int other;
+		double coeff;
+	};
+	std::vector<std::vector<CompactTerm>> _compact_terms;
+	/// Solutions of the mass-action equations of each cell, stored as _all_Xs[idx * _N_patches + patch]
+	/// and used as initial guesses at the following step
+	std::vector<double> _all_Xs;
+
+	/// Scratch space of the mass-action solver. It carries no state between calls: each thread uses its own
+	struct XSolverWorkspace {
+		std::vector<double> X, J, dX, X_full;
+		/// sizes the buffers for a model with n unique patches and N_patches patch ids (a no-op if already sized)
+		void prepare(int n, int N_patches) {
+			if((int) X.size() != n) {
+				X.resize(n);
+				dX.resize(n);
+				J.resize(n * n);
+			}
+			if((int) X_full.size() != N_patches) {
+				X_full.resize(N_patches);
+			}
+		}
+	};
 
 	std::pair<int, int> _parse_interaction(std::string int_string, std::string context);
-	void _update_X(const SpeciesView<double> &, std::vector<double> &);
-	double _der_contribution(const std::vector<double> &, int);
+	void _initial_X_guess(const SpeciesView<double> &rhos, double *Xs) const;
+	bool _solve_X_newton(const SpeciesView<double> &rhos, double *Xs, XSolverWorkspace &ws) const;
+	void _solve_X_fixed_point(const SpeciesView<double> &rhos, double *Xs) const;
+	void _update_X(const SpeciesView<double> &rhos, double *Xs, XSolverWorkspace &ws) const;
 };
 
 } /* namespace ch */

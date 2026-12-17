@@ -7,6 +7,7 @@ EulerCPU<dims>::EulerCPU(SimulationState<dims> &sim_state, FreeEnergyModel *mode
 		Integrator<dims>(sim_state, model, config) {
     _N_per_dim_minus_one = this->_N_per_dim - 1;
 	_log2_N_per_dim = (int) std::log2(this->_N_per_dim);
+	_rho_der = MultiField<double>(this->_rho.bins(), this->_N_species);
 }
 
 template<int dims>
@@ -16,10 +17,11 @@ EulerCPU<dims>::~EulerCPU() {
 
 template<int dims>
 void EulerCPU<dims>::evolve() {
-    static MultiField<double> rho_der(this->_rho.bins(), this->_N_species);
+    MultiField<double> &rho_der = _rho_der;
     // we first evaluate the time derivative for all the fields
 	this->_model->der_bulk_free_energy(this->_rho, rho_der);
-    for(unsigned int idx = 0; idx < this->_N_bins; idx++) {
+    #pragma omp parallel for schedule(static)
+    for(int idx = 0; idx < this->_N_bins; idx++) {
         for(int species = 0; species < this->_N_species; species++) {
             rho_der(idx, species) -= 2 * this->_k_laplacian[species] * _cell_laplacian(this->_rho, species, idx);
         }
@@ -27,7 +29,8 @@ void EulerCPU<dims>::evolve() {
 
     // and then we integrate them
     double M = this->_sim_state.mobility(0, 0); // constant mobility
-    for(unsigned int idx = 0; idx < this->_N_bins; idx++) {
+    #pragma omp parallel for schedule(static)
+    for(int idx = 0; idx < this->_N_bins; idx++) {
         for(int species = 0; species < this->_N_species; species++) {
             // for CH we have a conserved dynamics, so the time derivative is the divergence of a flux, while for non-conserved dynamics it's just the derivative itself
             double total_derivative = 0.0;

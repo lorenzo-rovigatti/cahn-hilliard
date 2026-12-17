@@ -87,7 +87,6 @@ BailoFiniteVolume<dims>::~BailoFiniteVolume() {
 
 template<int dims>
 void BailoFiniteVolume<dims>::evolve() {
-    static MultiField<double> solved(this->_rho.bins(), this->_model->N_species());
     rho_curr = this->_rho;
 
 	// we compute the explicit parts (expansive contributions) at the beginning
@@ -101,8 +100,11 @@ void BailoFiniteVolume<dims>::evolve() {
 
     int n = this->_rho.bins() * this->_model->N_species();
     int lwa = (n * (3 * n + 13)) / 2;
-    static std::vector<double> wa(lwa);
-    int info = fsolve(to_solve<dims>, n, this->_rho.data(), solved.data(), 1.49012e-08, wa.data(), lwa);
+    if(_wa.size() != (size_t) lwa) {
+        _wa.resize(lwa);
+        _solved = MultiField<double>(this->_rho.bins(), this->_model->N_species());
+    }
+    int info = fsolve(to_solve<dims>, n, this->_rho.data(), _solved.data(), 1.49012e-08, _wa.data(), lwa);
 }
 
 template<int dims>

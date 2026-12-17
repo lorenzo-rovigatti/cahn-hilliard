@@ -7,11 +7,14 @@
 
 #include "PseudospectralMobilityCPU.h"
 
+#include "../utils/fftw_threads.h"
+
 namespace ch {
 
 template<int dims>
 PseudospectralMobilityCPU<dims>::PseudospectralMobilityCPU(SimulationState<dims> &sim_state, FreeEnergyModel *model, toml::table &config) : 
         Integrator<dims>(sim_state, model, config) {
+    utils::init_fftw_threads();
     _reciprocal_n.fill(this->_N_per_dim);
     _hat_grid_size = _reciprocal_n[dims - 1] / 2 + 1;
     for(int i = 0; i < dims - 1; i++) {
@@ -246,6 +249,7 @@ void PseudospectralMobilityCPU<dims>::_evolve_simple() {
     fftw_execute(f_der_plan);
 
     // 3) build full mu_hat = mu_bulk_hat + 2k * k^2 * rho_hat
+    #pragma omp parallel for schedule(static)
     for(int k = 0; k < _hat_vector_size; k++) {
         int s = k / _hat_grid_size;
         mu_hat[k] = f_der_hat[k] + 2.0 * this->_k_laplacian[s] * sqr_wave_vectors[k] * rho_hat[k];
@@ -256,6 +260,7 @@ void PseudospectralMobilityCPU<dims>::_evolve_simple() {
 
     // 4) grad(mu) in real space
     for(int d = 0; d < dims; d++) {
+        #pragma omp parallel for schedule(static)
         for(int k = 0; k < _hat_vector_size; k++) {
             grad_mu_hat[d][k] = std::complex<double>(0.0, kcomp[d][k]) * mu_hat[k];
             if(use_dealias) {
@@ -265,6 +270,7 @@ void PseudospectralMobilityCPU<dims>::_evolve_simple() {
 
         fftw_execute(grad_mu_inverse_plan[d]);
 
+        #pragma omp parallel for schedule(static)
         for(int i = 0; i < this->_N_bins; i++) {
             for(int s = 0; s < this->_N_species; s++) {
                 grad_mu[d](i, s) /= this->_N_bins;
@@ -273,6 +279,7 @@ void PseudospectralMobilityCPU<dims>::_evolve_simple() {
     }
 
     // 5) real-space flux: J = (M - M0) grad(mu)
+    #pragma omp parallel for schedule(static)
     for(int i = 0; i < this->_N_bins; i++) {
         for(int s = 0; s < this->_N_species; s++) {
             double dM = this->_sim_state.mobility(i, s) - M0_species[s];
@@ -287,6 +294,7 @@ void PseudospectralMobilityCPU<dims>::_evolve_simple() {
 
     for(int d = 0; d < dims; d++) {
         fftw_execute(flux_plan[d]);
+        #pragma omp parallel for schedule(static)
         for(int k = 0; k < _hat_vector_size; k++) {
             if(use_dealias) {
                 flux_hat[d][k] *= dealiaser[k];
@@ -296,6 +304,7 @@ void PseudospectralMobilityCPU<dims>::_evolve_simple() {
     }
 
     // 7) stabilized semi-implicit update
+    #pragma omp parallel for schedule(static)
     for(int k = 0; k < _hat_vector_size; k++) {
         int s = k / _hat_grid_size;
         double k2 = sqr_wave_vectors[k];

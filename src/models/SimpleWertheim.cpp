@@ -38,7 +38,9 @@ SimpleWertheim::~SimpleWertheim() {
 }
 
 void SimpleWertheim::der_bulk_free_energy(const MultiField<double> &rho, MultiField<double> &rho_der) {
-	for(unsigned int idx = 0; idx < rho.bins(); idx++) {
+	const int N_bins = rho.bins();
+	#pragma omp parallel for schedule(static)
+	for(int idx = 0; idx < N_bins; idx++) {
         double rho_tot = rho.species_view(idx)[0];
         double der_f_ref = 2 * _B2 * rho_tot + _log_density_conversion_factor;
         if(rho_tot < _regularisation_delta) {
@@ -102,7 +104,9 @@ void SimpleWertheim::set_mobility(field_type *rho, double M0, field_type *mobili
 }
 
 void SimpleWertheim::set_mobility(const MultiField<double> &rho, double M0, MultiField<double> &mobility) {
-    for(unsigned int idx = 0; idx < rho.bins(); idx++) {
+    const int N_bins = rho.bins();
+    #pragma omp parallel for schedule(static)
+    for(int idx = 0; idx < N_bins; idx++) {
         double rho_tot = rho.species_view(idx)[0];
         double my_X = _X(rho_tot);
         double D = M0 * std::pow(my_X, (double) _valence);

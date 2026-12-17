@@ -83,6 +83,24 @@ else()
 	add_executable(ch_3D main.cpp)
 endif(CUDA)
 
+if(OPENMP)
+	find_package(OpenMP)
+	if(OpenMP_CXX_FOUND)
+		# plain (non-keyword) signature, since cuda_add_library uses it too
+		target_link_libraries(ch_common OpenMP::OpenMP_CXX)
+		find_library(FFTW3_OMP_LIBRARY fftw3_omp)
+		if(FFTW3_OMP_LIBRARY)
+			message(STATUS "Compiling with OpenMP support (multithreaded FFTW: ${FFTW3_OMP_LIBRARY})")
+			target_compile_definitions(ch_common PRIVATE CH_FFTW_OMP)
+			target_link_libraries(ch_common ${FFTW3_OMP_LIBRARY} fftw3)
+		else()
+			message(STATUS "Compiling with OpenMP support (fftw3_omp not found: FFTW will be single-threaded)")
+		endif()
+	else()
+		message(STATUS "OpenMP not found, compiling without it")
+	endif()
+endif(OPENMP)
+
 # the latter two define's are required to work around a known toml++ bug (see https://github.com/marzer/tomlplusplus/issues/213)
 target_compile_definitions(ch_common PRIVATE 
 	TOML_EXCEPTIONS=0

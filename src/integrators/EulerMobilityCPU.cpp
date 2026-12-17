@@ -7,6 +7,10 @@ namespace ch {
 template<int dims>
 EulerMobilityCPU<dims>::EulerMobilityCPU(SimulationState<dims> &sim_state, FreeEnergyModel *model, toml::table &config) : 
 		EulerCPU<dims>(sim_state, model, config) {
+	_mu = MultiField<double>(this->_rho.bins(), this->_N_species);
+	_flux = MultiField<Gradient<dims>>(this->_rho.bins(), this->_N_species);
+	_stochastic_flux = MultiField<Gradient<dims>>(this->_rho.bins(), this->_N_species);
+
 	_with_noise = this->template _config_optional_value<bool>(config, "mobility.with_noise", false);
 	
 	if(_with_noise) {
@@ -29,14 +33,14 @@ EulerMobilityCPU<dims>::~EulerMobilityCPU() {
 
 template<int dims>
 void EulerMobilityCPU<dims>::evolve() {
-    static MultiField<double> mu(this->_rho.bins(), this->_model->N_species());
-    static MultiField<Gradient<dims>> flux(this->_rho.bins(), this->_model->N_species());
-    static MultiField<Gradient<dims>> stochastic_flux(this->_rho.bins(), this->_model->N_species());
-    static std::normal_distribution<double> normal_dist(0.0, 1.0);
+    MultiField<double> &mu = _mu;
+    MultiField<Gradient<dims>> &flux = _flux;
+    MultiField<Gradient<dims>> &stochastic_flux = _stochastic_flux;
 
     // 1) chemical potential mu = f'(rho) - 2*kappa*laplacian(rho)
     this->_model->der_bulk_free_energy(this->_rho, mu);
-    for(unsigned int idx = 0; idx < this->_N_bins; idx++) {
+    #pragma omp parallel for schedule(static)
+    for(int idx = 0; idx < this->_N_bins; idx++) {
         for(int s = 0; s < this->_model->N_species(); s++) {
             mu(idx, s) -= 2.0 * this->_k_laplacian[s] * this->_cell_laplacian(this->_rho, s, idx);
         }
@@ -44,7 +48,9 @@ void EulerMobilityCPU<dims>::evolve() {
 
     // 2) build face fluxes J_d(idx) at +d face of cell idx:
     //    J_d = M_{i+1/2} * (mu(i+e_d) - mu(i))/dx
-    for(unsigned int idx = 0; idx < this->_N_bins; idx++) {
+    // the noise is drawn from a single generator: to keep runs reproducible this loop is serial when noise is on
+    #pragma omp parallel for schedule(static) if(!_with_noise)
+    for(int idx = 0; idx < this->_N_bins; idx++) {
         for(int s = 0; s < this->_model->N_species(); s++) {
 			int coords[dims];
 			int coords_p[dims];
@@ -64,7 +70,7 @@ void EulerMobilityCPU<dims>::evolve() {
 
 				if(_with_noise) {
 					double noise_amp = std::sqrt(std::max(M_face, 0.0)) * _noise_factor;
-					stochastic_flux(idx, s)[d] = noise_amp * normal_dist(_generator);
+					stochastic_flux(idx, s)[d] = noise_amp * _normal_dist(_generator);
 				} else {
 					stochastic_flux(idx, s)[d] = 0.0;
 				}
@@ -73,7 +79,8 @@ void EulerMobilityCPU<dims>::evolve() {
     }
 
     // 3) update rho with divergence of face fluxes (and stochastic flux if enabled)
-    for(unsigned int idx = 0; idx < this->_N_bins; idx++) {
+    #pragma omp parallel for schedule(static)
+    for(int idx = 0; idx < this->_N_bins; idx++) {
         for(int s = 0; s < this->_model->N_species(); s++) {
             double div_det = this->_divergence(flux, s, (int)idx);
             double div_sto = _with_noise ? this->_divergence(stochastic_flux, s, (int)idx) : 0.0;

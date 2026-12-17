@@ -293,11 +293,13 @@ double CahnHilliard<dims>::average_mass() {
 	integrator->sync();
 
 	double mass = 0.;
-	for(unsigned int i = 0; i < _sim_state.rho.bins(); i++) {
+	const int N_bins = _sim_state.rho.bins();
+	#pragma omp parallel for schedule(static) reduction(+:mass)
+	for(int i = 0; i < N_bins; i++) {
 		mass += _sim_state.rho.field_sum(i);
-		if(safe_isnan(mass)) {
-			critical("Encountered a nan while computing the total mass (bin {})", i);
-		}
+	}
+	if(safe_isnan(mass)) {
+		critical("Encountered a nan while computing the total mass");
 	}
 
 	return mass * V_bin / _sim_state.rho.bins();
@@ -308,7 +310,9 @@ double CahnHilliard<dims>::average_free_energy() {
 	integrator->sync();
 
 	double fe = 0.;
-	for(unsigned int i = 0; i < _sim_state.rho.bins(); i++) {
+	const int N_bins = _sim_state.rho.bins();
+	#pragma omp parallel for schedule(static) reduction(+:fe)
+	for(int i = 0; i < N_bins; i++) {
 		double interfacial_contrib = 0.;
 		for(int species = 0; species < model->N_species(); species++) {
 			auto rho_grad = gradient(_sim_state.rho, species, i);
@@ -317,9 +321,9 @@ double CahnHilliard<dims>::average_free_energy() {
 			}
 		}
 		fe += model->bulk_free_energy(_sim_state.rho.species_view(i)) + interfacial_contrib;
-		if(safe_isnan(fe)) {
-			critical("Encountered a nan while computing the total free energy (bin {})", i);
-		}
+	}
+	if(safe_isnan(fe)) {
+		critical("Encountered a nan while computing the total free energy");
 	}
 
 	return fe * V_bin / _sim_state.rho.bins();
@@ -335,6 +339,7 @@ MultiField<double> CahnHilliard<dims>::pressure() {
 	integrator->sync();
 	
 	MultiField<double> pressure_field(_sim_state.rho.bins(), model->N_species());
+	// serial on purpose: models that do not support the pressure call critical() (and hence exit()) from here
 	for(int idx = 0; idx < grid_size; idx++) {
 		for(int species = 0; species < model->N_species(); species++) {
 			// P = P_0 - 2 * k * rho * laplacian(rho) - k * |grad(rho)|^2
@@ -357,6 +362,7 @@ MultiField<double> CahnHilliard<dims>::chemical_potential() {
 	
 	MultiField<double> chemical_potential_field(_sim_state.rho.bins(), model->N_species());
 	model->der_bulk_free_energy(_sim_state.rho, chemical_potential_field);
+	#pragma omp parallel for schedule(static)
 	for(int idx = 0; idx < grid_size; idx++) {
 		for(int species = 0; species < model->N_species(); species++) {
 			chemical_potential_field(idx, species) -= 2 * k_laplacian[species] * _sim_state.rho.template cell_laplacian<dims>(species, idx, dx);
