@@ -63,7 +63,8 @@ def run_cpu_and_gpu(tmp_path, dim, n_species, make_config):
     return init, results[False], results[True]
 
 
-def check_agreement(init, cpu, gpu):
+def check_agreement(init, cpu, gpu, conserved=None):
+    """conserved lists the species whose mass must be conserved (default: all of them)"""
     assert np.all(np.isfinite(gpu)), "The GPU run produced NaNs or infinities"
     evolution = max_rel_diff(cpu, init)
     assert evolution > MIN_EVOLUTION, f"The configuration barely evolved ({evolution:.1e}), the test is meaningless"
@@ -71,8 +72,9 @@ def check_agreement(init, cpu, gpu):
         diff = max_rel_diff(g, c)
         assert diff < RTOL, f"Species {species}: GPU and CPU differ by {diff:.1e} (relative), tolerance {RTOL:.1e}"
     # mass conservation on the GPU, species by species
+    conserved = list(range(len(init))) if conserved is None else conserved
     axes = tuple(range(1, init.ndim))
-    np.testing.assert_allclose(gpu.sum(axis=axes), init.sum(axis=axes), rtol=1e-5)
+    np.testing.assert_allclose(gpu[conserved].sum(axis=axes), init[conserved].sum(axis=axes), rtol=1e-5)
 
 
 LANDAU_N = {1: 64, 2: 64, 3: 32}
@@ -147,6 +149,22 @@ def test_dealiasing(tmp_path):
     run(tmp_path / "no_dealias", 2, make_config("false", dealias="false"))
     no_dealias = load_species(tmp_path / "no_dealias", "last_", 1, 2)
     assert max_rel_diff(no_dealias, cpu) > 10 * max_rel_diff(gpu, cpu)
+
+
+@pytest.mark.parametrize("integrator", ["euler", "pseudospectral"])
+def test_allen_cahn(tmp_path, integrator):
+    """Mixed CH/AC dynamics. distance_scaling_factor != 1 checks that the GPU chemical potential contains the same
+    constant (the log of the density conversion factor) as the CPU one, which matters for AC species only"""
+    case = CASES["saleh"]
+
+    def make_config(use_cuda):
+        return case.toml(
+            N=N_PER_DIM[WERTHEIM_DIM], steps=WERTHEIM_STEPS, dt=1e-4, initial_density=case.rho,
+            species_evolution='["CH", "AC", "AC"]', species_AC_chemical_potential=[0.0, -9.0, -11.0],
+            mobility="{ M = 1e-3 }", distance_scaling_factor=2.0, use_CUDA=use_cuda, integrator=f'"{integrator}"',
+        )
+
+    check_agreement(*run_cpu_and_gpu(tmp_path, WERTHEIM_DIM, case.n_species, make_config), conserved=[0])
 
 
 @pytest.mark.parametrize("integrator", ["euler", "pseudospectral"])

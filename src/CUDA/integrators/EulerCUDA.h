@@ -24,6 +24,11 @@ public:
     void evolve() override;
 
     GET_NAME(EulerCUDA)
+
+protected:
+    bool _supports_AllenCahn() const override {
+        return true;
+    }
 };
 
 } /* namespace ch */

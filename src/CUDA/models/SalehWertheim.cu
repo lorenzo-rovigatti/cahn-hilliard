@@ -16,7 +16,9 @@ __device__ float _der_contribution(float rhos[3], int species) {
 	return (rho_factor >= 0.f) ? logf(X) : 0.f;
 }
 
-__global__ void _compute_saleh_der_bulk_free_energy(field_type *rho, float *rho_der, int vec_size, float B2, float B3) {
+// the constant of d/drho of rho log(rho * density_conversion_factor): it does not affect CH dynamics, but it is part
+// of the chemical potential imposed in Allen-Cahn runs
+__global__ void _compute_saleh_der_bulk_free_energy(field_type *rho, float *rho_der, int vec_size, float B2, float B3, float log_density_conversion_factor) {
 	if(IND >= vec_size) return;
 
 	int grid_size = vec_size / N_SPECIES;
@@ -30,7 +32,7 @@ __global__ void _compute_saleh_der_bulk_free_energy(field_type *rho, float *rho_
 	};
 
 	float rho_tot = rhos[0] + rhos[1] + rhos[2];
-	float der_f_ref = logf(rhos[species]) + 2 * B2 * rho_tot + 1.5f * B3 * rho_tot * rho_tot; // d/drho of B3 rho^3 / 2
+	float der_f_ref = logf(rhos[species]) + log_density_conversion_factor + 2 * B2 * rho_tot + 1.5f * B3 * rho_tot * rho_tot; // d/drho of B3 rho^3 / 2
 
 	float der_f_bond;
 	if(species  < 2) {
@@ -51,9 +53,9 @@ namespace ch {
 		COPY_NUMBER_TO_FLOAT(c_delta_BB, delta_BB);
 	}
 
-    void saleh_wertheim_der_bulk_free_energy(field_type *rho, float *rho_der, int vec_size, float B2, float B3) {
+    void saleh_wertheim_der_bulk_free_energy(field_type *rho, float *rho_der, int vec_size, float B2, float B3, float log_density_conversion_factor) {
         const int blocks = vec_size / BLOCK_SIZE + 1;
-        _compute_saleh_der_bulk_free_energy<<<blocks, BLOCK_SIZE>>>(rho, rho_der, vec_size, B2, B3);
+        _compute_saleh_der_bulk_free_energy<<<blocks, BLOCK_SIZE>>>(rho, rho_der, vec_size, B2, B3, log_density_conversion_factor);
     }
 
 }

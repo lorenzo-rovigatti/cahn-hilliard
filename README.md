@@ -44,7 +44,7 @@ The sections below describe the input keys. Non-mandatory options show their def
 - `distance_scaling_factor` (double, optional, default: `1.0`): rescales user lengths to the internal units. Internally the code multiplies `dx` by `user_to_internal` and rescales `k` and densities accordingly; changing this can improve numerical stability for particular models.
 - `integrator` (string, optional, default: `"euler"`): integration scheme. Supported values are `euler`, `euler_mobility`, `pseudospectral`, `pseudospectral_mobility`, and `bailo`. CUDA implementations are selected automatically where available.
 - `use_CUDA` (bool, optional, default: `false`): enable CUDA-enabled integrators (when built with CUDA support).
-- `species_evolution` (string or array, optional, default: `"CH"`): evolution equation for each species. Accepted values are `"CH"` (conserved Cahn–Hilliard dynamics) and `"AC"` (non-conserved Allen–Cahn dynamics). A single value is replicated for all species; an array supplies one value per species. Allen–Cahn is currently supported only by the CPU `euler` integrator.
+- `species_evolution` (string or array, optional, default: `"CH"`): evolution equation for each species. Accepted values are `"CH"` (conserved Cahn–Hilliard dynamics) and `"AC"` (non-conserved Allen–Cahn dynamics). A single value is replicated for all species; an array supplies one value per species. Allen–Cahn is supported by the `euler` and `pseudospectral` integrators, on both CPU and CUDA.
 - `species_AC_chemical_potential` (number or array, optional, default: `0.0`): per-species constant used by Allen–Cahn evolution. For an `AC` species, the update is `∂rho/∂t = -M (mu - species_AC_chemical_potential)`, so that the species relaxes towards a state with the imposed chemical potential. The value is the dimensionless chemical potential `βμ`, including the ideal-gas term `ln(rho)` with `rho` in user units. It is ignored for `CH` species.
 - `mobility.type` (string, optional, default: `"constant"`): mobility implementation. Supported values are `constant`, `free_energy`, `regularised`, and `gel`; see [Mobility](#mobility).
 - `mobility.M` (double, optional, default: `1.0`): base mobility used by `constant`, `free_energy`, and `regularised` mobility.
@@ -140,9 +140,9 @@ The code implements several time integrators. Choose one with the `integrator` k
 
 | Integrator | Non-constant mobility | Allen-Cahn | CUDA |
 | --- | --- | --- | --- |
-| `euler` | no | CPU only | yes |
+| `euler` | no | yes | yes |
 | `euler_mobility` | yes | no | yes |
-| `pseudospectral` | no | no | yes |
+| `pseudospectral` | no | yes | yes |
 | `pseudospectral_mobility` | yes | no | no |
 | `bailo` | no | no | no |
 
@@ -159,8 +159,8 @@ When `use_CUDA = true`, a CUDA implementation is selected where one exists. CUDA
   - Use when: mobility varies in space or stochastic fluxes are required. This integrator supports `CH` only.
 
 - `pseudospectral` — semi-implicit pseudospectral (FFT) integrator with constant mobility
-  - Description: FFT-based semi-implicit scheme for conserved dynamics.
-  - Use when: you need better stability or larger time steps and can use FFTW on CPU or cuFFT on CUDA. This integrator supports `CH` only.
+  - Description: FFT-based semi-implicit scheme. It supports both `CH` and `AC` species.
+  - Use when: you need better stability or larger time steps and can use FFTW on CPU or cuFFT on CUDA.
 
 - `pseudospectral_mobility` — pseudospectral scheme with explicit treatment of mobility corrections
   - Description: semi-implicit FFT scheme with variable mobility. The mobility remainder is treated explicitly; the optional GMRES path solves the fully implicit variable-mobility correction.
@@ -176,13 +176,21 @@ When `use_CUDA = true`, a CUDA implementation is selected where one exists. CUDA
 
 ### Allen-Cahn integration
 
-Set `species_evolution = "AC"` for a one-species model, or provide one value per species for mixtures. With the CPU `euler` integrator, an `AC` species evolves according to
+Set `species_evolution = "AC"` for a one-species model, or provide one value per species for mixtures. An `AC` species evolves according to
 
 $$
 \frac{\partial \rho}{\partial t} = -M\left(\mu - h\right),
 $$
 
-where `h` is the corresponding value in `species_AC_chemical_potential`, i.e. the (dimensionless) chemical potential imposed on that species. Other species can remain conserved in the same run by using, for example, `species_evolution = ["CH", "AC"]`. Allen-Cahn is not currently available in the CUDA or pseudospectral implementations.
+where `h` is the corresponding value in `species_AC_chemical_potential`, i.e. the (dimensionless) chemical potential imposed on that species. Other species can remain conserved in the same run by using, for example, `species_evolution = ["CH", "AC"]`. Allen-Cahn is available with the `euler` and `pseudospectral` integrators, on both CPU and CUDA.
+
+The `pseudospectral` integrator treats an `AC` species with the same semi-implicit scheme used for `CH` species, with the factor $k^2$ that comes from the conserved dynamics replaced by $1$:
+
+$$
+\hat\rho^{n+1}(\mathbf{k}) = \frac{\hat\rho^n - \Delta t\, M \left(\widehat{f'}(\rho^n) - S \hat\rho^n - \hat h\right)}{1 + \Delta t\, M \left(S + 2 \kappa k^2\right)},
+$$
+
+where $\hat h$ is nonzero only for $\mathbf{k} = 0$. The interfacial term is integrated implicitly, so that the time step is not limited by it.
 
 ### S splitting parameter for pseudospectral integrators
 - Key: `pseudospectral.S` (double, optional, default `0.0`)

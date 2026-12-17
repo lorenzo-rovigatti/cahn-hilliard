@@ -15,6 +15,8 @@ __constant__ int c_N_species[1];
 __constant__ int c_grid_size[1]; // size of the arrays, size * N_species
 __constant__ int c_bits[1];
 __constant__ float c_k_laplacian[MAX_N_SPECIES]; // surface tension parameter for each species
+__constant__ bool c_is_AC[MAX_N_SPECIES]; // true for the species that follow Allen-Cahn dynamics
+__constant__ float c_AC_mu[MAX_N_SPECIES]; // the chemical potential imposed on the Allen-Cahn species
 
 template<int dims> 
 __global__ void _Euler_add_surface_term_kernel(field_type *rho, float *rho_der, float dx) {
@@ -28,7 +30,14 @@ template<int dims>
 __global__ void _Euler_integrate_kernel(field_type *rho, float *rho_der, float dx, float dt, float M) {
     if(IND >= c_grid_size[0]) return;
 
-    rho[IND] += (field_type) M * (field_type) _cell_laplacian<dims>(c_size[0], c_N[0], c_bits[0], rho_der, IND, dx) * (field_type) dt;
+    int species = IND / c_size[0];
+    if(!c_is_AC[species]) {
+        rho[IND] += (field_type) M * (field_type) _cell_laplacian<dims>(c_size[0], c_N[0], c_bits[0], rho_der, IND, dx) * (field_type) dt;
+    }
+    else {
+        // Allen-Cahn: relaxation towards mu = h, with rho_der = mu
+        rho[IND] -= (field_type) M * (field_type) (rho_der[IND] - c_AC_mu[species]) * (field_type) dt;
+    }
 }
 
 namespace ch {
@@ -49,6 +58,15 @@ EulerCUDA<dims>::EulerCUDA(SimulationState<dims> &sim_state, FreeEnergyModel *mo
         this->_k_laplacian.begin() + model->N_species()
     );
     CUDA_SAFE_CALL(cudaMemcpyToSymbol(c_k_laplacian, k_laplacian.data(), k_laplacian.size() * sizeof(float)));
+
+    bool is_AC[MAX_N_SPECIES] = {false};
+    float AC_mu[MAX_N_SPECIES] = {0.f};
+    for(int s = 0; s < N_species; s++) {
+        is_AC[s] = this->_is_AC(s);
+        AC_mu[s] = this->_species_AC_chemical_potential[s];
+    }
+    CUDA_SAFE_CALL(cudaMemcpyToSymbol(c_is_AC, is_AC, sizeof(is_AC)));
+    CUDA_SAFE_CALL(cudaMemcpyToSymbol(c_AC_mu, AC_mu, sizeof(AC_mu)));
 }
 
 template<int dims>

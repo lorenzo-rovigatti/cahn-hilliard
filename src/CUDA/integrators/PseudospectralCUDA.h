@@ -40,6 +40,10 @@ private:
 	bool _use_dealias = false;
 
 	cufftHandle _d_rho_inverse_plan, _d_f_der_plan;
+
+	bool _supports_AllenCahn() const override {
+		return true;
+	}
 };
 
 } /* namespace ch */

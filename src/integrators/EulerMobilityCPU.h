@@ -23,6 +23,11 @@ protected:
         return true;
     }
 
+    // the flux-based update below does not implement Allen-Cahn dynamics (EulerCPU does)
+    bool _supports_AllenCahn() const override {
+        return false;
+    }
+
 private:
     bool _with_noise = false;
     double _noise_factor = 0.0;

@@ -187,7 +187,9 @@ __global__ void _generic_wertheim_newton_X(const field_type *rho, int grid_size,
 	}
 }
 
-__global__ void _compute_generic_wertheim_der_bulk_free_energy(field_type *rho, float *rho_der, int vec_size, float *B2, ushort2 *species_patches, float *X) {
+// the constant of d/drho of rho log(rho * density_conversion_factor): it does not affect CH dynamics, but it is part
+// of the chemical potential imposed in Allen-Cahn runs
+__global__ void _compute_generic_wertheim_der_bulk_free_energy(field_type *rho, float *rho_der, int vec_size, float *B2, ushort2 *species_patches, float *X, float log_density_conversion_factor) {
 	if(IND >= vec_size) return;
 
 	int grid_size = vec_size / c_N_species[0];
@@ -205,7 +207,7 @@ __global__ void _compute_generic_wertheim_der_bulk_free_energy(field_type *rho, 
 		float rho_other_species = (float) rho[other_species * grid_size + rel_idx];
 		B2_contrib += 2.f * rho_other_species * B2[species * c_N_species[0] + other_species];
 	}
-	float der_f_ref = logf(rho_species) + B2_contrib;
+	float der_f_ref = logf(rho_species) + log_density_conversion_factor + B2_contrib;
 
 	float der_f_bond = 0.f;
 	for(int p = 0; p < c_N_unique_patches[0]; p++) {
@@ -259,7 +261,7 @@ namespace ch {
 		_generic_wertheim_newton_X<NP><<<blocks, BLOCK_SIZE>>>(rho, grid_size, d_X, cold_start);
 	}
 
-    void generic_wertheim_der_bulk_free_energy(field_type *rho, float *rho_der, int vec_size) {
+    void generic_wertheim_der_bulk_free_energy(field_type *rho, float *rho_der, int vec_size, float log_density_conversion_factor) {
 		int grid_size = vec_size / h_N_species;
 
 		bool cold_start = false;
@@ -282,7 +284,7 @@ namespace ch {
 
 		// compute the derivative of the free energy
         const int c_blocks = vec_size / BLOCK_SIZE + 1;
-        _compute_generic_wertheim_der_bulk_free_energy<<<c_blocks, BLOCK_SIZE>>>(rho, rho_der, vec_size, d_B2, d_species_patches, d_X);
+        _compute_generic_wertheim_der_bulk_free_energy<<<c_blocks, BLOCK_SIZE>>>(rho, rho_der, vec_size, d_B2, d_species_patches, d_X, log_density_conversion_factor);
     }
 
 }

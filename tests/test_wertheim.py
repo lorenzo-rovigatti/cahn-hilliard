@@ -3,7 +3,8 @@ Tests for the Wertheim free energies (CPU).
 
 * The chemical potential and the free energy printed by the code are compared with an independent Python
   implementation (wertheim_reference.py), also with distance_scaling_factor != 1.
-* The Allen-Cahn dynamics is checked against the analytical equilibrium mu(rho) = h.
+* The Allen-Cahn dynamics is checked against the analytical equilibrium mu(rho) = h, and the pseudospectral
+  implementation against the Euler one.
 * Cahn-Hilliard runs must conserve mass, decrease the free energy and not produce NaNs.
 * Equivalent models (simple_wertheim and saleh written as generic_wertheim) must give the same dynamics.
 * A few runs are compared with stored reference configurations, to catch unintended changes.
@@ -229,8 +230,9 @@ def test_chemical_potential_trajectory(tmp_path):
 # Allen-Cahn: relaxation towards mu = h
 #
 
+@pytest.mark.parametrize("integrator", ["euler", "pseudospectral"])
 @pytest.mark.parametrize("scale", [1.0, 10.0])
-def test_allen_cahn_equilibrium(tmp_path, scale):
+def test_allen_cahn_equilibrium(tmp_path, scale, integrator):
     case = CASES["simple"]
     h = -8.0  # mu(rho) = h has a single solution for this model
     expected = wr.solve_density(lambda r: case.model.mu([r])[0], h)
@@ -239,12 +241,14 @@ def test_allen_cahn_equilibrium(tmp_path, scale):
     run(tmp_path, 1, case.toml(
         N=16, steps=20000, dt=1.0, initial_density=1e-3, initial_A=0.0, species_evolution='"AC"',
         species_AC_chemical_potential=h, distance_scaling_factor=scale, mobility=f"{{ M = {M} }}",
+        integrator=f'"{integrator}"',
     ))
     rho = load_field(tmp_path / "last_0.dat", 1)
     np.testing.assert_allclose(rho, expected, rtol=1e-5)
 
 
-def test_mixed_allen_cahn_cahn_hilliard(tmp_path):
+@pytest.mark.parametrize("integrator", ["euler", "pseudospectral"])
+def test_mixed_allen_cahn_cahn_hilliard(tmp_path, integrator):
     """Only the linker of the saleh model follows AC: the other two densities stay fixed."""
     case = CASES["saleh"]
     h = -12.0
@@ -253,12 +257,35 @@ def test_mixed_allen_cahn_cahn_hilliard(tmp_path):
     run(tmp_path, 1, case.toml(
         N=16, steps=20000, dt=1.0, initial_density=[rho_A, rho_B, 1e-4], initial_A=0.0,
         species_evolution='["CH", "CH", "AC"]', species_AC_chemical_potential=[0.0, 0.0, h],
-        mobility="{ M = 1e-6 }",
+        mobility="{ M = 1e-6 }", integrator=f'"{integrator}"',
     ))
     rhos = load_species(tmp_path, "last_", 3, 1)
     np.testing.assert_allclose(rhos[0], rho_A, rtol=1e-6)
     np.testing.assert_allclose(rhos[1], rho_B, rtol=1e-6)
     np.testing.assert_allclose(rhos[2], expected, rtol=1e-5)
+
+
+def test_allen_cahn_pseudospectral_matches_euler(tmp_path):
+    """Mixed CH/AC dynamics from a smooth non-uniform state: the two integrators must follow the same trajectory."""
+    case = CASES["saleh"]
+    dim = 2
+    results = {}
+    for integrator in ("euler", "pseudospectral"):
+        run(tmp_path / integrator, dim, case.toml(
+            N=N_PER_DIM[dim], steps=5000, dt=1e-4, initial_density=case.rho, initial_A=0.3, initial_N_peaks=1,
+            species_evolution='["CH", "AC", "AC"]', species_AC_chemical_potential=[0.0, -9.0, -11.0],
+            mobility="{ M = 1e-3 }", integrator=f'"{integrator}"', distance_scaling_factor=2.0,
+        ))
+        results[integrator] = load_species(tmp_path / integrator, "last_", case.n_species, dim)
+    init = load_species(tmp_path / "euler", "init_", case.n_species, dim)
+    euler, spectral = results["euler"], results["pseudospectral"]
+    # the AC species change by a factor of a few and must agree closely
+    for s in (1, 2):
+        assert max_rel_diff(euler[s], init[s]) > 1.0
+        assert max_rel_diff(spectral[s], euler[s]) < 2e-4
+    # the CH species changes much less, and the two integrators differ by the error of the finite-difference laplacian
+    assert max_rel_diff(spectral[0], euler[0]) < 0.1 * max_rel_diff(euler[0], init[0])
+    np.testing.assert_allclose(spectral[0].mean(), init[0].mean(), rtol=1e-6)
 
 
 #

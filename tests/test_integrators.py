@@ -85,7 +85,9 @@ def test_bailo_refuses_more_than_one_dimension(tmp_path):
     assert "1D" in proc.stdout + proc.stderr
 
 
-def test_unsupported_allen_cahn(tmp_path):
+@pytest.mark.parametrize("integrator", ["euler_mobility", "pseudospectral_mobility", "bailo"])
+def test_unsupported_allen_cahn(tmp_path, integrator):
     proc = run(tmp_path, 1, LANDAU_1D.format(
-        extra='integrator = "pseudospectral"\ndt = 1e-3\nsteps = 10\nspecies_evolution = "AC"'), check=False)
+        extra=f'integrator = "{integrator}"\ndt = 1e-3\nsteps = 10\nspecies_evolution = "AC"'), check=False)
     assert proc.returncode == 1
+    assert "Allen-Cahn" in proc.stdout + proc.stderr

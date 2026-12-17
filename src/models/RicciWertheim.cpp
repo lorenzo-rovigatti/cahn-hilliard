@@ -100,7 +100,7 @@
  
  void RicciWertheim::der_bulk_free_energy(field_type *rho, float *rho_der, int vec_size) {
  #ifndef NOCUDA
-	 ricci_wertheim_der_bulk_free_energy(rho, rho_der, vec_size, _B2);
+	 ricci_wertheim_der_bulk_free_energy(rho, rho_der, vec_size, _B2, _log_density_conversion_factor);
  #endif
  }
  

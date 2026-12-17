@@ -93,7 +93,7 @@ double SimpleWertheim::_X(double rho) {
 
 void SimpleWertheim::der_bulk_free_energy(field_type *rho, float *rho_der, int grid_size) {
 #ifndef NOCUDA
-    simple_wertheim_der_bulk_free_energy(rho, rho_der, grid_size, _B2, _valence, _two_valence_delta);
+    simple_wertheim_der_bulk_free_energy(rho, rho_der, grid_size, _B2, _valence, _two_valence_delta, _log_density_conversion_factor);
 #endif
 }
 

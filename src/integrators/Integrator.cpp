@@ -14,6 +14,10 @@ Integrator<dims>::Integrator(SimulationState<dims> &sim_state, FreeEnergyModel *
     _k_laplacian = _config_array_values<double>(config, "k", model->N_species());
     _species_evolution_name = _config_optional_array_values<std::string>(config, "species_evolution", "CH", model->N_species());
     _species_AC_chemical_potential = _config_optional_array_values<double>(config, "species_AC_chemical_potential", 0.0, model->N_species());
+    // filled here so that the constructors of the derived classes can use it; the names are checked in validate()
+    for(auto &evolution : _species_evolution_name) {
+        _species_evolution.push_back((evolution == "AC") ? EvolutionType::AC : EvolutionType::CH);
+    }
     _dt = _config_value<double>(config, "dt");
     _dx = _grid.dx(); // already in internal units
     for(auto &k : _k_laplacian) {
@@ -50,7 +54,6 @@ void Integrator<dims>::validate() {
         if(evolution == "AC" && !_supports_AllenCahn()) {
             this->critical("The selected integrator does not support Allen-Cahn evolution");
         }
-        _species_evolution.push_back((evolution == "CH") ? EvolutionType::CH : EvolutionType::AC);
     }
 }
 

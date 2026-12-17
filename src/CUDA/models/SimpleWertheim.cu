@@ -17,11 +17,13 @@ __global__ void _compute_mobility(field_type *rho, field_type *mobility, float M
 	mobility[IND] = rho_tot * D;
 }
 
-__global__ void _compute_der_bulk_free_energy(field_type *rho, float *rho_der, int grid_size, float B2, int valence, float two_valence_delta) {
+// the constant of d/drho of rho log(rho * density_conversion_factor): it does not affect CH dynamics, but it is part
+// of the chemical potential imposed in Allen-Cahn runs
+__global__ void _compute_der_bulk_free_energy(field_type *rho, float *rho_der, int grid_size, float B2, int valence, float two_valence_delta, float log_density_conversion_factor) {
 	if(IND >= grid_size) return;
 
 	float rho_ind = rho[IND];
-	float der_f_ref = logf(rho_ind) + 2.f * B2 * rho_ind;
+	float der_f_ref = logf(rho_ind) + log_density_conversion_factor + 2.f * B2 * rho_ind;
 	float X = _CUDA_X(rho_ind, two_valence_delta);
 	float der_f_bond = valence * logf(X);
 
@@ -34,9 +36,9 @@ namespace ch {
 		_compute_mobility<<<blocks, BLOCK_SIZE>>>(rho, mobility, M0, grid_size, valence, two_valence_delta);
 	}
 
-    void simple_wertheim_der_bulk_free_energy(field_type *rho, float *rho_der, int grid_size, float B2, int valence, float two_valence_delta) {
+    void simple_wertheim_der_bulk_free_energy(field_type *rho, float *rho_der, int grid_size, float B2, int valence, float two_valence_delta, float log_density_conversion_factor) {
         const int blocks = grid_size / BLOCK_SIZE + 1;
-        _compute_der_bulk_free_energy<<<blocks, BLOCK_SIZE>>>(rho, rho_der, grid_size, B2, valence, two_valence_delta);
+        _compute_der_bulk_free_energy<<<blocks, BLOCK_SIZE>>>(rho, rho_der, grid_size, B2, valence, two_valence_delta, log_density_conversion_factor);
     }
 
 }

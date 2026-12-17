@@ -448,7 +448,7 @@ void GenericWertheim::der_bulk_free_energy(const MultiField<double> &rho, MultiF
 
 void GenericWertheim::der_bulk_free_energy(field_type *rho, float *rho_der, int vec_size) {
 #ifndef NOCUDA
-	generic_wertheim_der_bulk_free_energy(rho, rho_der, vec_size);
+	generic_wertheim_der_bulk_free_energy(rho, rho_der, vec_size, _log_density_conversion_factor);
 #endif
 }
 

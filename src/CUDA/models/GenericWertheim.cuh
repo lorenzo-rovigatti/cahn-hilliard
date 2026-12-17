@@ -24,7 +24,7 @@ namespace ch {
      */
     void init_generic_wertheim_symbols(int N_species, int N_unique_patches, const std::vector<ushort2> &species_patches,
         const std::vector<double> &C, const std::vector<double> &B2);
-    void generic_wertheim_der_bulk_free_energy(field_type *rho, float *rho_der, int grid_size);
+    void generic_wertheim_der_bulk_free_energy(field_type *rho, float *rho_der, int grid_size, float log_density_conversion_factor);
 }
 
 #endif /* SRC_CUDA_MODELS_GENERICWERTHEIM_CUH_ */

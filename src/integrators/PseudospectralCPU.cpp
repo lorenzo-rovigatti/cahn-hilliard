@@ -75,11 +75,20 @@ void PseudospectralCPU<dims>::evolve() {
         double k4 = SQR(k2);
         int species = k_idx / hat_grid_size;
 
-        double denom = 1.0 + this->_dt * M * (_splitting_S * k2 + 2.0 * this->_k_laplacian[species] * k4);
-        rho_hat[k_idx] = rho_hat_copy[k_idx] = (rho_hat[k_idx] - this->_dt * M * k2 * (f_der_hat[k_idx] - _splitting_S * rho_hat[k_idx])) / denom;
-
+        if(!this->_is_AC(species)) {
+            // Cahn-Hilliard: d rho / dt = M laplacian(mu)
+            double denom = 1.0 + this->_dt * M * (_splitting_S * k2 + 2.0 * this->_k_laplacian[species] * k4);
+            rho_hat[k_idx] = (rho_hat[k_idx] - this->_dt * M * k2 * (f_der_hat[k_idx] - _splitting_S * rho_hat[k_idx])) / denom;
+        }
+        else {
+            // Allen-Cahn: d rho / dt = -M (mu - h), i.e. the Cahn-Hilliard update with -k^2 -> 1. The transform of the
+            // uniform field h is h N_bins in the k = 0 mode
+            double denom = 1.0 + this->_dt * M * (_splitting_S + 2.0 * this->_k_laplacian[species] * k2);
+            std::complex<double> h_hat = (k_idx % hat_grid_size == 0) ? this->_species_AC_chemical_potential[species] * this->_N_bins : 0.0;
+            rho_hat[k_idx] = (rho_hat[k_idx] - this->_dt * M * (f_der_hat[k_idx] - _splitting_S * rho_hat[k_idx] - h_hat)) / denom;
+        }
+        rho_hat_copy[k_idx] = rho_hat[k_idx];
         rho_hat_copy[k_idx] /= this->_N_bins;
-
     }
 
     fftw_execute(rho_inverse_plan);

@@ -17,6 +17,8 @@ __constant__ int c_hat_grid_size[1]; // size of the arrays in Fourier space
 __constant__ int c_bits[1];
 __constant__ float c_splitting_S[1];
 __constant__ float c_k_laplacian[MAX_N_SPECIES]; // surface tension parameter for each species
+__constant__ bool c_is_AC[MAX_N_SPECIES]; // true for the species that follow Allen-Cahn dynamics
+__constant__ double c_AC_mu[MAX_N_SPECIES]; // the chemical potential imposed on the Allen-Cahn species
 
 __device__ cufftComplex operator*(const cufftComplex &lhs, const float &rhs) {
     return cufftComplex({lhs.x * rhs, lhs.y * rhs});
@@ -80,8 +82,21 @@ __global__ void _integrate_fft_kernel(cufftFieldComplex *rho_hat, inverse_comple
     }
     int species = IND / c_hat_grid_size[0];
     
-    float denom = 1.f + dt * M * (c_splitting_S[0] * k2 + 2.f * c_k_laplacian[species] * k4);
-	cufftFieldComplex new_rho_hat = (rho_hat[IND] - dt * M * k2 * (f_der_hat_dealiased - rho_hat[IND] * c_splitting_S[0]) ) / denom;
+    cufftFieldComplex new_rho_hat;
+    if(!c_is_AC[species]) {
+        // Cahn-Hilliard: d rho / dt = M laplacian(mu)
+        float denom = 1.f + dt * M * (c_splitting_S[0] * k2 + 2.f * c_k_laplacian[species] * k4);
+        new_rho_hat = (rho_hat[IND] - dt * M * k2 * (f_der_hat_dealiased - rho_hat[IND] * c_splitting_S[0]) ) / denom;
+    }
+    else {
+        // Allen-Cahn: d rho / dt = -M (mu - h), i.e. the Cahn-Hilliard update with -k^2 -> 1. The transform of the
+        // uniform field h is h * size in the k = 0 mode
+        float denom = 1.f + dt * M * (c_splitting_S[0] + 2.f * c_k_laplacian[species] * k2);
+        new_rho_hat = (rho_hat[IND] - dt * M * (f_der_hat_dealiased - rho_hat[IND] * c_splitting_S[0]) ) / denom;
+        if(IND % c_hat_grid_size[0] == 0) {
+            new_rho_hat.x += (field_type) ((double) dt * M * c_AC_mu[species] * c_size[0] / denom);
+        }
+    }
     rho_hat[IND] = new_rho_hat;
     _store(rho_hat_for_inverse_transform[IND], new_rho_hat / c_size[0]);
 }
@@ -164,6 +179,13 @@ PseudospectralCUDA<dims>::PseudospectralCUDA(SimulationState<dims> &sim_state, F
         this->_k_laplacian.begin() + model->N_species()
     );
     CUDA_SAFE_CALL(cudaMemcpyToSymbol(c_k_laplacian, k_laplacian.data(), k_laplacian.size() * sizeof(float)));
+
+    bool is_AC[MAX_N_SPECIES] = {false};
+    for(int s = 0; s < model->N_species(); s++) {
+        is_AC[s] = this->_is_AC(s);
+    }
+    CUDA_SAFE_CALL(cudaMemcpyToSymbol(c_is_AC, is_AC, sizeof(is_AC)));
+    CUDA_SAFE_CALL(cudaMemcpyToSymbol(c_AC_mu, this->_species_AC_chemical_potential.data(), model->N_species() * sizeof(double)));
 
     CUDA_SAFE_CALL(cudaMalloc((void **) &_d_rho_hat, sizeof(cufftFieldComplex) * _hat_vector_size));
     if(_single_precision_inverse) {

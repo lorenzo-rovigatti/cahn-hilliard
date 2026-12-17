@@ -50,6 +50,10 @@ protected:
         return false;
     }
 
+    bool _is_AC(int species) const {
+        return _species_evolution[species] == EvolutionType::AC;
+    }
+
     virtual bool _supports_nonconstant_mobility() const {
         return false;
     }
