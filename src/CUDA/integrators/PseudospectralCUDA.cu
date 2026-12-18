@@ -81,28 +81,35 @@ __global__ void _integrate_fft_kernel(cufftFieldComplex *rho_hat, inverse_comple
         f_der_hat_dealiased = f_der_hat_dealiased * dealiaser[IND];
     }
     int species = IND / c_hat_grid_size[0];
-    
+    // The semi-implicit Cahn-Hilliard update rho' = (rho - dt M k^2 (f' - S rho)) / (1 + x), with
+    // x = dt M (S k^2 + 2 k_lap k^4), is written as rho' = rho + (-dt M k^2 f' - 2 dt M k_lap k^4 rho) / (1 + x), so that
+    // the single-precision coefficients only affect the (small) increment. Dividing rho by a single-precision 1 + x would
+    // multiply every mode by a factor with a systematic relative error of ~1e-7 at each step (for the small-k modes x is
+    // so small that 1 + x retains only a few of its digits), which accumulates linearly with the number of steps: with
+    // 5000 steps of a slowly-evolving system this gave relative errors of ~1e-4, against ~1e-7 with the form below.
+    // Allen-Cahn (d rho / dt = -M (mu - h)) is the same update with k^2 -> 1 in front of the chemical potential, i.e.
+    // x = dt M (S + 2 k_lap k^2) and rho' = rho + (-dt M (f' - h) - 2 dt M k_lap k^2 rho) / (1 + x), where the transform
+    // of the uniform field h is h * size in the k = 0 mode
+    float dtM = dt * M;
+    bool AC = c_is_AC[species];
+    float denom = AC ? 1.f + dtM * (c_splitting_S[0] + 2.f * c_k_laplacian[species] * k2) : 1.f + dtM * (c_splitting_S[0] * k2 + 2.f * c_k_laplacian[species] * k4);
+    float inv_denom = 1.f / denom;
+    float f_coeff = AC ? -dtM * inv_denom : -dtM * k2 * inv_denom;
+    float rho_coeff = -2.f * dtM * c_k_laplacian[species] * (AC ? k2 : k4) * inv_denom;
+    cufftFieldComplex old_rho_hat = rho_hat[IND];
     cufftFieldComplex new_rho_hat;
-    if(!c_is_AC[species]) {
-        // Cahn-Hilliard: d rho / dt = M laplacian(mu)
-        float denom = 1.f + dt * M * (c_splitting_S[0] * k2 + 2.f * c_k_laplacian[species] * k4);
-        new_rho_hat = (rho_hat[IND] - dt * M * k2 * (f_der_hat_dealiased - rho_hat[IND] * c_splitting_S[0]) ) / denom;
-    }
-    else {
-        // Allen-Cahn: d rho / dt = -M (mu - h), i.e. the Cahn-Hilliard update with -k^2 -> 1. The transform of the
-        // uniform field h is h * size in the k = 0 mode
-        float denom = 1.f + dt * M * (c_splitting_S[0] + 2.f * c_k_laplacian[species] * k2);
-        new_rho_hat = (rho_hat[IND] - dt * M * (f_der_hat_dealiased - rho_hat[IND] * c_splitting_S[0]) ) / denom;
-        if(IND % c_hat_grid_size[0] == 0) {
-            new_rho_hat.x += (field_type) ((double) dt * M * c_AC_mu[species] * c_size[0] / denom);
-        }
+    new_rho_hat.x = old_rho_hat.x + (f_coeff * (field_type) f_der_hat_dealiased.x + rho_coeff * old_rho_hat.x);
+    new_rho_hat.y = old_rho_hat.y + (f_coeff * (field_type) f_der_hat_dealiased.y + rho_coeff * old_rho_hat.y);
+    if(AC && IND % c_hat_grid_size[0] == 0) {
+        new_rho_hat.x += (field_type) ((double) dtM * c_AC_mu[species] * c_size[0] / denom);
     }
     rho_hat[IND] = new_rho_hat;
     _store(rho_hat_for_inverse_transform[IND], new_rho_hat / c_size[0]);
 }
 
 // This version below does not use the operator overloads defined above and make everything explicit
-// but it is not faster, at least on my hardware, while it is less readable
+// but it is not faster, at least on my hardware, while it is less readable. NOTE: it uses the old form of the update,
+// whose single-precision denominator accumulates errors (see above)
 // __global__ void _integrate_fft_kernel(cufftFieldComplex *rho_hat, cufftFieldComplex *rho_hat_for_inverse_transform, cufftComplex *f_der_hat, float *sqr_wave_vectors, float *dealiaser, float dt, float M, float k_laplacian, int hat_vector_size) {
 //     if(IND >= hat_vector_size) return;
 

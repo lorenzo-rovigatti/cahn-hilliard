@@ -120,6 +120,24 @@ def test_wertheim(tmp_path, name, integrator, mobility):
     check_agreement(*run_cpu_and_gpu(tmp_path, WERTHEIM_DIM, case.n_species, make_config))
 
 
+@pytest.mark.parametrize("integrator", ["euler", "pseudospectral"])
+@pytest.mark.parametrize("dt,M", [(1e-6, 1.0), (1e-4, 1e-3)])
+def test_smooth_state(tmp_path, integrator, dt, M):
+    """A smooth initial state (a single sinusoidal peak) evolves slowly, so any error that accumulates step after
+    step is not masked by a large evolution, as it is when starting from random fields. A single-precision
+    denominator in the semi-implicit update of the pseudospectral integrator once gave errors of ~1e-4 here."""
+    case = CASES["saleh"]
+
+    def make_config(use_cuda):
+        return case.toml(
+            N=N_PER_DIM[WERTHEIM_DIM], steps=WERTHEIM_STEPS, dt=dt, initial_density=case.rho, initial_A=0.3,
+            initial_N_peaks=1, use_CUDA=use_cuda, integrator=f'"{integrator}"',
+            mobility=f'{{ type = "constant", M = {M} }}',
+        )
+
+    check_agreement(*run_cpu_and_gpu(tmp_path, WERTHEIM_DIM, case.n_species, make_config))
+
+
 @pytest.mark.parametrize("name", ["generic", "saleh"])
 def test_single_precision_inverse_fft(tmp_path, name):
     """The opt-in single-precision inverse transform of the CUDA pseudospectral integrator."""
@@ -152,16 +170,20 @@ def test_dealiasing(tmp_path):
 
 
 @pytest.mark.parametrize("integrator", ["euler", "pseudospectral"])
-def test_allen_cahn(tmp_path, integrator):
+@pytest.mark.parametrize("smooth", [False, True], ids=["random", "smooth"])
+def test_allen_cahn(tmp_path, integrator, smooth):
     """Mixed CH/AC dynamics. distance_scaling_factor != 1 checks that the GPU chemical potential contains the same
-    constant (the log of the density conversion factor) as the CPU one, which matters for AC species only"""
+    constant (the log of the density conversion factor) as the CPU one, which matters for AC species only. The smooth
+    initial state evolves slowly, so that errors accumulated step after step are not masked (see test_smooth_state)"""
     case = CASES["saleh"]
+    initial = {"initial_A": 0.3, "initial_N_peaks": 1} if smooth else {}
 
     def make_config(use_cuda):
         return case.toml(
             N=N_PER_DIM[WERTHEIM_DIM], steps=WERTHEIM_STEPS, dt=1e-4, initial_density=case.rho,
             species_evolution='["CH", "AC", "AC"]', species_AC_chemical_potential=[0.0, -9.0, -11.0],
             mobility="{ M = 1e-3 }", distance_scaling_factor=2.0, use_CUDA=use_cuda, integrator=f'"{integrator}"',
+            **initial,
         )
 
     check_agreement(*run_cpu_and_gpu(tmp_path, WERTHEIM_DIM, case.n_species, make_config), conserved=[0])
