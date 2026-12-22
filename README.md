@@ -248,7 +248,7 @@ $$
 k(\rho) = \frac{b^2 M^2 \Delta}{12} \left(\frac{X}{2 - X}\right)^2 = \frac{b^2 M^2 \Delta}{12 \left(1 + 4 M \Delta \rho\right)},
 $$
 
-where $b$ is `interfacial.bond_length` and $M$ is the valence. It is the $q^2$ coefficient of the inverse structure factor of a loop-free network of bonded particles with uncorrelated bond directions. It tends to $b^2 M / 48 \rho$ when almost all bonds are formed, and to a constant when almost none are. The excluded-volume contribution is neglected. The chemical potential becomes
+where $b$ is `interfacial.bond_length` and $M$ is the valence. It is the $q^2$ coefficient of the inverse structure factor of a loop-free network of bonded particles with uncorrelated bond directions. It tends to $b^2 M / 48 \rho$ when almost all bonds are formed, and to a constant when almost none are. The excluded-volume contribution is neglected. See [this note](docs/density_dependent_k.md) for the derivation and its limitations. The chemical potential becomes
 
 $$
 \mu = f_{\rm bulk}'(\rho) - 2 \nabla \cdot \left(k \nabla \rho\right) + k'(\rho) |\nabla \rho|^2,
