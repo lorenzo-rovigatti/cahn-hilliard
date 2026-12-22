@@ -298,11 +298,12 @@ double CahnHilliard<dims>::average_free_energy() {
 		for(int species = 0; species < model->N_species(); species++) {
 			if(variable_k) {
 				interfacial_contrib += _sim_state.grid.interfacial_energy(_sim_state.rho, _k, species, i);
-				continue;
 			}
-			auto rho_grad = _sim_state.grid.gradient(_sim_state.rho, species, i);
-			for(int d = 0; d < dims; d++) {
-				interfacial_contrib += k_laplacian[species] * rho_grad[d] * rho_grad[d];
+			else {
+				auto rho_grad = _sim_state.grid.gradient(_sim_state.rho, species, i);
+				for(int d = 0; d < dims; d++) {
+					interfacial_contrib += k_laplacian[species] * rho_grad[d] * rho_grad[d];
+				}
 			}
 		}
 		fe += model->bulk_free_energy(_sim_state.rho.species_view(i)) + interfacial_contrib;
@@ -334,12 +335,13 @@ MultiField<double> CahnHilliard<dims>::pressure() {
 			if(model->has_variable_k()) {
 				pressure_field(idx, species) += _sim_state.rho(idx, species) * _sim_state.grid.interfacial_potential(_sim_state.rho, _k, _k_der, species, idx);
 				pressure_field(idx, species) -= _sim_state.grid.interfacial_energy(_sim_state.rho, _k, species, idx);
-				continue;
 			}
-			pressure_field(idx, species) -= 2 * _sim_state.rho(idx, species) * k_laplacian[species] * _sim_state.grid.laplacian(_sim_state.rho, species, idx);
-			auto rho_grad = _sim_state.grid.gradient(_sim_state.rho, species, idx);
-			for(int d = 0; d < dims; d++) {
-				pressure_field(idx, species) -= k_laplacian[species] * rho_grad[d] * rho_grad[d];
+			else {
+				pressure_field(idx, species) -= 2 * _sim_state.rho(idx, species) * k_laplacian[species] * _sim_state.grid.laplacian(_sim_state.rho, species, idx);
+				auto rho_grad = _sim_state.grid.gradient(_sim_state.rho, species, idx);
+				for(int d = 0; d < dims; d++) {
+					pressure_field(idx, species) -= k_laplacian[species] * rho_grad[d] * rho_grad[d];
+				}
 			}
 		}
 	}
@@ -360,9 +362,10 @@ MultiField<double> CahnHilliard<dims>::chemical_potential() {
 		for(int species = 0; species < model->N_species(); species++) {
 			if(variable_k) {
 				chemical_potential_field(idx, species) += _sim_state.grid.interfacial_potential(_sim_state.rho, _k, _k_der, species, idx);
-				continue;
 			}
-			chemical_potential_field(idx, species) -= 2 * k_laplacian[species] * _sim_state.grid.laplacian(_sim_state.rho, species, idx);
+			else {
+				chemical_potential_field(idx, species) -= 2 * k_laplacian[species] * _sim_state.grid.laplacian(_sim_state.rho, species, idx);
+			}
 		}
 	}
 
