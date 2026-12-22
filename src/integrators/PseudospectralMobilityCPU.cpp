@@ -138,6 +138,27 @@ PseudospectralMobilityCPU<dims>::PseudospectralMobilityCPU(SimulationState<dims>
     gmres_tol = this->template _config_optional_value<double>(config, "pseudospectral.gmres_tol", 1e-10);
 
     _use_gmres = this->template _config_optional_value<bool>(config, "pseudospectral.use_gmres", false);
+
+    if(model->has_variable_k()) {
+        if(_use_gmres) {
+            this->critical("pseudospectral.use_gmres is not compatible with a density-dependent interfacial coefficient");
+        }
+        if(use_dealias) {
+            this->warning("pseudospectral.use_dealias is ignored if the interfacial coefficient depends on the density");
+        }
+
+        _k = MultiField<double>(this->_N_bins, this->_N_species);
+        _k_der = MultiField<double>(this->_N_bins, this->_N_species);
+        _face_flux = MultiField<Gradient<dims>>(this->_N_bins, this->_N_species);
+
+        std::vector<double> fd_k2(_hat_grid_size, 0.0);
+        for(int d = 0; d < dims; d++) {
+            for(int k = 0; k < _hat_grid_size; k++) {
+                fd_k2[k] += SQR(2.0 * std::sin(0.5 * wave_vectors.k[d][k] * this->_dx) / this->_dx);
+            }
+        }
+        _fd_sqr_wave_vectors = WaveVectors<dims>::per_species(fd_k2, model->N_species());
+    }
 }
 
 template<int dims>
@@ -157,7 +178,10 @@ PseudospectralMobilityCPU<dims>::~PseudospectralMobilityCPU() {
 
 template<int dims>
 void PseudospectralMobilityCPU<dims>::evolve() {
-    if(!_use_gmres) {
+    if(this->_model->has_variable_k()) {
+        _evolve_variable_k();
+    }
+    else if(!_use_gmres) {
         _evolve_simple();
     } 
     else {
@@ -341,6 +365,62 @@ void PseudospectralMobilityCPU<dims>::_evolve_full() {
     fftw_execute(tmp_r2c_plan);
     rho_hat = tmp_hat;
     rho_hat_copy = rho_hat;
+}
+
+template<int dims>
+void PseudospectralMobilityCPU<dims>::_evolve_variable_k() {
+    _compute_M0_species();
+
+    // 1) full chemical potential in real space, stored in f_der
+    this->_model->der_bulk_free_energy(this->_rho, f_der);
+    this->_model->interfacial_coefficient(this->_rho, _k, _k_der);
+    #pragma omp parallel for schedule(static)
+    for(int idx = 0; idx < this->_N_bins; idx++) {
+        for(int s = 0; s < this->_N_species; s++) {
+            f_der(idx, s) += this->_grid.interfacial_potential(this->_rho, _k, _k_der, s, idx);
+        }
+    }
+
+    // 2) fluxes on the faces, J = M grad(mu)
+    #pragma omp parallel for schedule(static)
+    for(int idx = 0; idx < this->_N_bins; idx++) {
+        for(int s = 0; s < this->_N_species; s++) {
+            auto grad = this->_grid.gradient(f_der, s, idx);
+            for(int d = 0; d < dims; d++) {
+                double M_face = 0.5 * (this->_sim_state.mobility(idx, s) + this->_sim_state.mobility(this->_grid.next(idx, d), s));
+                _face_flux(idx, s)[d] = M_face * grad[d];
+            }
+        }
+    }
+
+    // 3) divergence of the fluxes and its transform
+    #pragma omp parallel for schedule(static)
+    for(int idx = 0; idx < this->_N_bins; idx++) {
+        for(int s = 0; s < this->_N_species; s++) {
+            tmp_real(idx, s) = this->_grid.divergence(_face_flux, s, idx);
+        }
+    }
+    fftw_execute(tmp_r2c_plan); // tmp_real -> tmp_hat
+
+    // 4) stabilised update
+    for(int s = 0; s < this->_N_species; s++) {
+        double kM_max = 0.0;
+        #pragma omp parallel for schedule(static) reduction(max:kM_max)
+        for(int idx = 0; idx < this->_N_bins; idx++) {
+            kM_max = std::max(kM_max, _k(idx, s) * this->_sim_state.mobility(idx, s));
+        }
+
+        #pragma omp parallel for schedule(static)
+        for(int k = s * _hat_grid_size; k < (s + 1) * _hat_grid_size; k++) {
+            double k2 = _fd_sqr_wave_vectors[k];
+            double denom = 1.0 + this->_dt * (M0_species[s] * _S * k2 + 2.0 * kM_max * SQR(k2));
+            rho_hat[k] += this->_dt * tmp_hat[k] / denom;
+            rho_hat_copy[k] = rho_hat[k] / (double) this->_N_bins;
+        }
+    }
+
+    // 5) back to real space
+    fftw_execute(rho_inverse_plan);
 }
 
 template<int dims>

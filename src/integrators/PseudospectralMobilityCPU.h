@@ -40,6 +40,7 @@ public:
 
 protected:
     bool _supports_nonconstant_mobility() const override { return true; }
+    bool _supports_variable_k() const override { return true; }
 
 private:
     // spectral sizes
@@ -217,6 +218,28 @@ private:
      * variations in mobility.
      */
     void _evolve_full();
+
+    // used only if k depends on the density
+    MultiField<double> _k, _k_der;                     // k(rho) and dk/drho
+    MultiField<Gradient<dims>> _face_flux;             // M grad(mu) on the faces of the cells
+    std::vector<double> _fd_sqr_wave_vectors;          // eigenvalues of minus the finite-difference laplacian
+
+    /**
+     * @brief Semi-implicit time step with a density-dependent interfacial coefficient k(ρ).
+     *
+     * The right-hand side R(ρ) = ∇·( M ∇μ ) is computed explicitly with the same finite-volume discretisation of
+     * EulerMobilityCPU, and the stiffest terms are stabilised with a constant-coefficient operator that is inverted
+     * in Fourier space:
+     *
+     *     ( 1 + Δt [ M0 S q² + A q⁴ ] ) ( ρ^{n+1} − ρ^n ) = Δt R(ρ^n),
+     *
+     * where q² are the eigenvalues of (minus) the finite-difference laplacian, M0 = max(M) and A = max( 2 k M ).
+     * Note that A is the maximum of the product: if M ~ ρ then k M stays bounded even where k is large.
+     *
+     * Computing the fluxes on the faces rather than spectrally matters: with spectral derivatives the ringing due to
+     * steep interfaces makes the density of the dilute phase negative.
+     */
+    void _evolve_variable_k();
 };
 
 } /* namespace ch */

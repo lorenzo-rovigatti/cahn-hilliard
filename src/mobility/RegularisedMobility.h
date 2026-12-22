@@ -17,8 +17,8 @@ class RegularisedMobility: public IMobility<dims> {
 public:
     RegularisedMobility(SimulationState<dims>& state, double M, double rho_min) :
             IMobility<dims>(state),
-            _M(M / state.user_to_internal),
-            _rho_min(rho_min / state.user_to_internal) {
+            _M(M / state.user_to_internal), // proportional to m^-1
+            _rho_min(rho_min / CUB(state.user_to_internal)) { // proportional to m^-3, like the density
     }
 
     ~RegularisedMobility() {}

@@ -105,6 +105,7 @@ All components receive a reference to `SimulationState` and coordinate through i
 - `der_bulk_free_energy_*()`: Expansive/contractive splitting variants
 - `pressure()`: Optional pressure calculation (for pressure-coupled models)
 - `set_mobility()`: Optional model-specific mobility (e.g., concentration-dependent)
+- `interfacial_coefficient()`: Optional density-dependent interfacial coefficient and its derivative (`interfacial.type = "wertheim"`)
 
 **Concrete Implementations**:
 1. **`Landau`** ([src/models/Landau.h](src/models/Landau.h)): Simple one-component model
@@ -172,6 +173,8 @@ Integrators are selected at runtime via the `integrator` config option.
 3. **`RegularisedMobility`** ([src/mobility/RegularisedMobility.h](src/mobility/RegularisedMobility.h)): Regularized form
    
 4. **`GelMobility`** ([src/mobility/GelMobility.h](src/mobility/GelMobility.h)): Specialized for gel systems
+
+5. **`LinearMobility`** ([src/mobility/LinearMobility.h](src/mobility/LinearMobility.h)): $M(\rho) = D \rho$
 
 Mobility is selected at runtime via the `mobility.type` config option.
 

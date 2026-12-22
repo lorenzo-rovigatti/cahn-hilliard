@@ -54,6 +54,11 @@ protected:
         return _species_evolution[species] == EvolutionType::AC;
     }
 
+    /// whether the integrator can handle a density-dependent interfacial coefficient (interfacial.type != "constant")
+    virtual bool _supports_variable_k() const {
+        return false;
+    }
+
     virtual bool _supports_nonconstant_mobility() const {
         return false;
     }

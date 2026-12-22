@@ -10,6 +10,7 @@
 #include "ConstantMobility.h"
 #include "FreeEnergyMobility.h"
 #include "GelMobility.h"
+#include "LinearMobility.h"
 #include "RegularisedMobility.h"
 
 namespace ch {
@@ -22,7 +23,7 @@ IMobility<dims> *build_mobility(toml::table &config, SimulationState<dims> &stat
 
     // these mobilities are computed on the host from the host copy of rho, which is not kept up to date
     // during CUDA simulations (and the result is never copied to the device)
-    if(state.use_CUDA && (mobility_type == "gel" || mobility_type == "regularised")) {
+    if(state.use_CUDA && (mobility_type == "gel" || mobility_type == "linear" || mobility_type == "regularised")) {
         spdlog::critical("The '{}' mobility is not supported in CUDA simulations (error source: {})", mobility_type, error_source);
         exit(1);
     }
@@ -49,6 +50,18 @@ IMobility<dims> *build_mobility(toml::table &config, SimulationState<dims> &stat
         double c_0 = c_0_opt.value();
         double M_c = M_c_opt.value();
         return new GelMobility<dims>(state, dt, phi_critical, c_0, M_c, beta_delta_F);
+    }
+    else if(mobility_type == "linear") {
+        auto D_opt = config["mobility"]["D"].value<double>();
+        if(D_opt == std::nullopt) {
+            spdlog::critical("For 'linear' mobility, 'D' must be specified (error source: {})", error_source);
+            exit(1);
+        }
+        if(config["free_energy"].value_or(std::string("")) == "landau") {
+            spdlog::critical("The 'linear' mobility requires a density, but the field of the 'landau' free energy is an order parameter that can be negative (error source: {})", error_source);
+            exit(1);
+        }
+        return new LinearMobility<dims>(state, D_opt.value());
     }
     else if(mobility_type == "regularised") {
         auto rho_opt = config["mobility"]["rho_min"].value<double>();

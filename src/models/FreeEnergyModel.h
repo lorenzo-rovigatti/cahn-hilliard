@@ -22,6 +22,14 @@ public:
 		_user_to_internal = 1.0 / _config_optional_value<double>(config, "distance_scaling_factor", 1.0);
 		_density_conversion_factor = CUB(_user_to_internal);
 		_log_density_conversion_factor = std::log(_density_conversion_factor);
+
+		auto interfacial_type = _config_optional_value<std::string>(config, "interfacial.type", "constant");
+		if(interfacial_type != "constant" && interfacial_type != "wertheim") {
+			// name() is pure virtual here, so we cannot use critical()
+			spdlog::critical("Unsupported interfacial.type '{}', only 'constant' and 'wertheim' are supported", interfacial_type);
+			exit(1);
+		}
+		_variable_k = (interfacial_type == "wertheim");
 	}
 
 	virtual ~FreeEnergyModel() {
@@ -55,7 +63,22 @@ public:
 		critical("this model does not support mobility coupling");
 	}
 
+	/// true if the interfacial coefficient k depends on the density (interfacial.type = "wertheim")
+	bool has_variable_k() const {
+		return _variable_k;
+	}
+
+	virtual bool supports_variable_k() const {
+		return false;
+	}
+
+	/// evaluate k(rho) and its derivative dk/drho (internal units) in each bin
+	virtual void interfacial_coefficient(const MultiField<double> &rho, MultiField<double> &k, MultiField<double> &k_der) {
+		critical("this model does not support a density-dependent interfacial coefficient");
+	}
+
 protected:
+	bool _variable_k = false;
 	double _user_to_internal;
 	double _density_conversion_factor;
 	/// d/drho of rho * log(rho * _density_conversion_factor) contains this constant, which must be part of the

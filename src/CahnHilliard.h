@@ -52,6 +52,8 @@ public:
 
 private:
 	SimulationState<dims> &_sim_state;
+	MultiField<double> _k, _k_der; // k(rho) and dk/drho, used only if k depends on the density
+	void _update_variable_k();
 	double _user_to_internal, _internal_to_user;
 	bool _output_ready = false;
 	int _d_vec_size;

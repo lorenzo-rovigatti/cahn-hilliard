@@ -17,7 +17,7 @@ class FreeEnergyMobility: public IMobility<dims> {
 public:
     FreeEnergyMobility(SimulationState<dims>& state, double M0) :
             IMobility<dims>(state),
-            _M0(M0 / state.user_to_internal) {
+            _M0(M0 * SQR(state.user_to_internal)) { // proportional to m^2: the models return M0 * rho * (function of X), which is proportional to m^-1
     }
 
     ~FreeEnergyMobility() {}

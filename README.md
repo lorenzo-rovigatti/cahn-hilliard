@@ -21,6 +21,8 @@ The tests are written in Python (they need `pytest` and `numpy`) and run the com
 
 - `tests/test_landau.py`: mass conservation and regression tests for the Landau free energy.
 - `tests/test_wertheim.py`: the chemical potential and the free energy printed by the code are compared with an independent Python implementation of the Wertheim models (`tests/wertheim_reference.py`), in 1D, 2D and 3D and with `distance_scaling_factor` different from 1. It also checks that Allen-Cahn runs relax to the analytical state with `mu = h`, that Cahn-Hilliard runs conserve the mass of each species and never increase the free energy, that `simple_wertheim` and `saleh` give the same trajectories as the equivalent `generic_wertheim` models, and compares a few runs with stored references.
+- `tests/test_mobility.py`: runs with `linear`, `regularised` and `free_energy` mobilities are compared with an independent Python integrator, also with `distance_scaling_factor` different from 1.
+- `tests/test_variable_k.py`: free energy, chemical potential and dynamics with `interfacial.type = "wertheim"`, and its input validation.
 - `tests/test_integrators.py`: cross-checks between integrators (`bailo` vs `euler`, `pseudospectral_mobility` with a constant mobility vs `pseudospectral`) and input validation.
 - `tests/test_cuda.py`: each run is performed with `use_CUDA = false` and `true` and the results are compared (Landau and Wertheim models, all CUDA integrators). These tests are skipped if the binaries were compiled without CUDA support or no GPU is available. The CUDA kernels compute the chemical potential in single precision, so the tolerance is `2e-5` (`2e-4` for builds compiled with `-DCUDA_FIELD_FLOAT`); set `CH_CUDA_RTOL` to override it.
 
@@ -38,7 +40,9 @@ The sections below describe the input keys. Non-mandatory options show their def
 - `seed` (integer, optional, default: `time(NULL)`): seed used to initialise the RNG (parsed as 64-bit integer).
 - `free_energy` (string, required): selects one of `landau`, `simple_wertheim`, `saleh`, `generic_wertheim`, or `ricci` (see [Free energy models](#free-energy-models)).
 - `N` (integer, required): linear size per dimension. Must be a power of two. The total number of cells is `N` (1D), `N*N` (2D) or `N*N*N` (3D) depending on the executable.
-- `k` (single value or array, required): interfacial penalty coefficient(s). The code accepts either a single numeric value (applied to all species) or an array with one value per species. Values may only be specified as floating point numbers.
+- `k` (single value or array, required): interfacial penalty coefficient(s). The code accepts either a single numeric value (applied to all species) or an array with one value per species. Values may only be specified as floating point numbers. It must not be set if `interfacial.type = "wertheim"`.
+- `interfacial.type` (string, optional, default: `"constant"`): `constant` uses `k`, `wertheim` computes a density-dependent coefficient; see [Interfacial term](#interfacial-term).
+- `interfacial.bond_length` (double, required if `interfacial.type = "wertheim"`): root-mean-square distance between the centres of two bonded particles, in user units.
 - `dt` (double, required): time step used by the integrator.
 - `dx` (double, optional, default: `1.0`): physical bin size (units used by the user). The code rescales `dx` internally according to `distance_scaling_factor`.
 - `distance_scaling_factor` (double, optional, default: `1.0`): rescales user lengths to the internal units. Internally the code multiplies `dx` by `user_to_internal` and rescales `k` and densities accordingly; changing this can improve numerical stability for particular models.
@@ -46,8 +50,9 @@ The sections below describe the input keys. Non-mandatory options show their def
 - `use_CUDA` (bool, optional, default: `false`): enable CUDA-enabled integrators (when built with CUDA support).
 - `species_evolution` (string or array, optional, default: `"CH"`): evolution equation for each species. Accepted values are `"CH"` (conserved Cahn–Hilliard dynamics) and `"AC"` (non-conserved Allen–Cahn dynamics). A single value is replicated for all species; an array supplies one value per species. Allen–Cahn is supported by the `euler` and `pseudospectral` integrators, on both CPU and CUDA.
 - `species_AC_chemical_potential` (number or array, optional, default: `0.0`): per-species constant used by Allen–Cahn evolution. For an `AC` species, the update is `∂rho/∂t = -M (mu - species_AC_chemical_potential)`, so that the species relaxes towards a state with the imposed chemical potential. The value is the dimensionless chemical potential `βμ`, including the ideal-gas term `ln(rho)` with `rho` in user units. It is ignored for `CH` species.
-- `mobility.type` (string, optional, default: `"constant"`): mobility implementation. Supported values are `constant`, `free_energy`, `regularised`, and `gel`; see [Mobility](#mobility).
+- `mobility.type` (string, optional, default: `"constant"`): mobility implementation. Supported values are `constant`, `free_energy`, `linear`, `regularised`, and `gel`; see [Mobility](#mobility).
 - `mobility.M` (double, optional, default: `1.0`): base mobility used by `constant`, `free_energy`, and `regularised` mobility.
+- `mobility.D` (double, required by `linear` mobility): diffusion coefficient, in user units.
 - `print_every` (integer, optional, default: `0`): frequency (in steps) at which the main energy/mass/time output line is written to `energy.dat` and to stdout. When `0` no periodic energy output is produced.
 - `output.print_pressure` (bool, optional, default: `false`): if `true`, the average pressure is appended to the energy output and pressure fields are written to trajectory output.
 - `output.print_pressure_strategy` (string, optional, default: `"linear"`): controls pressure trajectory printing. Supported values:
@@ -220,11 +225,44 @@ use_dealias = true
 Mobility is selected with `mobility.type` and is used by the integrator to construct the mobility field.
 
 - `constant`: spatially uniform mobility `M`, supported by every integrator.
-- `free_energy`: obtains mobility from the free-energy model's mobility implementation, with `M` as the model scale. Use a model that implements mobility coupling.
-- `regularised`: regularises the mobility near zero density. Requires `mobility.rho_min`.
+- `free_energy`: obtains mobility from the free-energy model's mobility implementation, with `M` as the model scale: $M \rho \prod_a X_a$, where the product runs over the patches of a particle, so that `M` is a diffusion coefficient in user units. Use a model that implements mobility coupling.
+- `linear`: $M = D \rho$, with the same `mobility.D` for every species. In the dilute limit it yields simple diffusion with coefficient $D$, and since $M$ cancels the $1 / \rho$ divergence of the ideal-gas term, the largest stable `dt` does not depend on how dilute the gas phase is. Not available for `landau`.
+- `regularised`: regularises the mobility near zero density, $M \rho / (\rho + \rho_{\rm min})$. Requires `mobility.rho_min` (a density, in user units).
 - `gel`: Landau gel mobility. Requires `mobility.phi_critical`, `mobility.c_0`, `mobility.M_c`, and `landau.epsilon`.
 
 Non-constant mobility requires `euler_mobility` or `pseudospectral_mobility`. In CUDA simulations only `constant` and `free_energy` mobilities are supported (and `free_energy` only for models that implement it on the GPU, currently `simple_wertheim`).
+
+## Interfacial term
+
+The interfacial free energy density is $\beta f_{\rm int} = k |\nabla \rho|^2$. By default `k` is a constant. With
+
+```
+[interfacial]
+type = "wertheim"
+bond_length = 15.0
+```
+
+it depends on the density through the bonding equilibrium of the `simple_wertheim` model:
+
+$$
+k(\rho) = \frac{b^2 M^2 \Delta}{12} \left(\frac{X}{2 - X}\right)^2 = \frac{b^2 M^2 \Delta}{12 \left(1 + 4 M \Delta \rho\right)},
+$$
+
+where $b$ is `interfacial.bond_length` and $M$ is the valence. It is the $q^2$ coefficient of the inverse structure factor of a loop-free network of bonded particles with uncorrelated bond directions. It tends to $b^2 M / 48 \rho$ when almost all bonds are formed, and to a constant when almost none are. The excluded-volume contribution is neglected. The chemical potential becomes
+
+$$
+\mu = f_{\rm bulk}'(\rho) - 2 \nabla \cdot \left(k \nabla \rho\right) + k'(\rho) |\nabla \rho|^2,
+$$
+
+discretised as the exact derivative of the discrete free energy. This option requires `free_energy = "simple_wertheim"` and the CPU version of the `euler_mobility` or `pseudospectral_mobility` integrators. Since `k` is large in the dilute phase, the largest stable `dt` can be much smaller than with a constant `k` if the mobility does not vanish with the density: use it with the `linear` mobility.
+
+With this option `pseudospectral_mobility` computes the fluxes with the same finite differences of `euler_mobility` (spectral derivatives would make the density of the dilute phase negative close to steep interfaces), and uses Fourier transforms only to invert the stabilising operator:
+
+$$
+\left(1 + \Delta t \left[M_0 S q^2 + 2 \max(k M) q^4\right]\right) (\hat\rho^{n+1} - \hat\rho^n) = \Delta t\, \widehat{\nabla \cdot (M \nabla \mu)},
+$$
+
+where $M_0$ is the largest mobility and $q^2$ are the eigenvalues of the finite-difference laplacian. The two integrators thus converge to the same solution as `dt` decreases, but `pseudospectral_mobility` is stable with a much larger `dt`. `pseudospectral.use_gmres` is not supported, and `pseudospectral.use_dealias` is ignored.
 
 ## Free energy models
 

@@ -99,6 +99,34 @@ public:
 		return res;
 	}
 
+	/// interfacial free energy density, sum_d k |d_d rho|^2, for a density-dependent k (interpolated on the faces)
+	double interfacial_energy(const MultiField<double> &rho, const MultiField<double> &k, int species, int idx) const {
+		double res = 0.0;
+		for(int d = 0; d < dims; d++) {
+			const int idx_n = next(idx, d);
+			const double grad = (rho(idx_n, species) - rho(idx, species)) / _dx;
+			res += 0.5 * (k(idx, species) + k(idx_n, species)) * grad * grad;
+		}
+		return res;
+	}
+
+	/// interfacial chemical potential for a density-dependent k, -2 div(k grad(rho)) + k' |grad(rho)|^2, where k' = dk/drho.
+	/// This is the exact derivative of the sum over the grid of interfacial_energy(), and for constant k is -2 k laplacian(rho)
+	double interfacial_potential(const MultiField<double> &rho, const MultiField<double> &k, const MultiField<double> &k_der, int species, int idx) const {
+		double res = 0.0;
+		for(int d = 0; d < dims; d++) {
+			const int idx_n = next(idx, d);
+			const int idx_p = prev(idx, d);
+			const double grad_n = (rho(idx_n, species) - rho(idx, species)) / _dx;
+			const double grad_p = (rho(idx, species) - rho(idx_p, species)) / _dx;
+			const double k_n = 0.5 * (k(idx, species) + k(idx_n, species));
+			const double k_p = 0.5 * (k(idx, species) + k(idx_p, species));
+			res -= 2.0 * (k_n * grad_n - k_p * grad_p) / _dx;
+			res += 0.5 * k_der(idx, species) * (grad_n * grad_n + grad_p * grad_p);
+		}
+		return res;
+	}
+
 private:
 	int _N = 0;
 	int _mask = 0;

@@ -23,6 +23,10 @@ protected:
         return true;
     }
 
+    bool _supports_variable_k() const override {
+        return true;
+    }
+
     // the flux-based update below does not implement Allen-Cahn dynamics (EulerCPU does)
     bool _supports_AllenCahn() const override {
         return false;
@@ -34,6 +38,7 @@ private:
     std::mt19937 _generator;
     std::normal_distribution<double> _normal_dist{0.0, 1.0};
     MultiField<double> _mu;
+    MultiField<double> _k, _k_der; // k(rho) and dk/drho, allocated only if k depends on the density
     MultiField<Gradient<dims>> _flux, _stochastic_flux;
 };
 

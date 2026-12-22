@@ -11,7 +11,8 @@ Integrator<dims>::Integrator(SimulationState<dims> &sim_state, FreeEnergyModel *
                 _model(model) {
 
     _mobility_type = _config_optional_value<std::string>(config, "mobility.type", "constant");
-    _k_laplacian = _config_array_values<double>(config, "k", model->N_species());
+    // with a density-dependent k the coefficient is computed by the model
+    _k_laplacian = model->has_variable_k() ? std::vector<double>(model->N_species(), 0.0) : _config_array_values<double>(config, "k", model->N_species());
     _species_evolution_name = _config_optional_array_values<std::string>(config, "species_evolution", "CH", model->N_species());
     _species_AC_chemical_potential = _config_optional_array_values<double>(config, "species_AC_chemical_potential", 0.0, model->N_species());
     // filled here so that the constructors of the derived classes can use it; the names are checked in validate()
@@ -32,7 +33,7 @@ Integrator<dims>::Integrator(SimulationState<dims> &sim_state, FreeEnergyModel *
         k_laplacian_str << k << " ";
     }
 
-    info("Integrator initialized with dt = {}, dx = {}, k = {}, mobility type: {}", _dt, _dx, k_laplacian_str.str(), _mobility_type);
+    info("Integrator initialized with dt = {}, dx = {}, k = {}, mobility type: {}", _dt, _dx, model->has_variable_k() ? "density-dependent" : k_laplacian_str.str(), _mobility_type);
     info("Evolving each species with the following dynamics: {}, Allen-Cahn chemical potential: {}", fmt::join(_species_evolution_name, ", "), fmt::join(_species_AC_chemical_potential, ", "));
 }
 
@@ -45,6 +46,10 @@ template<int dims>
 void Integrator<dims>::validate() {
     if(!_supports_nonconstant_mobility() && _mobility_type != "constant") {
         this->critical("The selected integrator only supports constant mobility");
+    }
+
+    if(_model->has_variable_k() && !_supports_variable_k()) {
+        this->critical("The selected integrator only supports a constant interfacial coefficient (interfacial.type = \"constant\")");
     }
 
     for(auto &evolution : _species_evolution_name) {

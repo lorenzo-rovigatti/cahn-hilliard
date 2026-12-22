@@ -36,7 +36,18 @@ CahnHilliard<dims>::CahnHilliard(SimulationState<dims> &sim_state, FreeEnergyMod
 				_sim_state(sim_state) {
 
 	N = _config_value<int>(config, "N");
-	k_laplacian = _config_array_values<double>(config, "k", model->N_species());
+	if(model->has_variable_k()) {
+		if(!model->supports_variable_k()) {
+			critical("The selected free energy does not support interfacial.type = \"wertheim\"");
+		}
+		if(config["k"]) {
+			critical("'k' cannot be specified if interfacial.type = \"wertheim\", since it is computed from interfacial.bond_length");
+		}
+		k_laplacian = std::vector<double>(model->N_species(), 0.0);
+	}
+	else {
+		k_laplacian = _config_array_values<double>(config, "k", model->N_species());
+	}
 	dt = _config_value<double>(config, "dt");
 	dx = _config_optional_value<double>(config, "dx", 1.0);
 	_internal_to_user = _config_optional_value<double>(config, "distance_scaling_factor", 1.0);
@@ -68,6 +79,10 @@ CahnHilliard<dims>::CahnHilliard(SimulationState<dims> &sim_state, FreeEnergyMod
 
 	_sim_state.rho = MultiField<double>(grid_size, model->N_species());
 	_sim_state.mobility = MultiField<double>(grid_size, model->N_species());
+	if(model->has_variable_k()) {
+		_k = MultiField<double>(grid_size, model->N_species());
+		_k_der = MultiField<double>(grid_size, model->N_species());
+	}
 
 	if(!config["initial_density"] && !config["load_from"]) {
 		critical("Either 'initial_density' or 'load_from' should be specified");
@@ -246,6 +261,13 @@ void CahnHilliard<dims>::evolve() {
 }
 
 template<int dims>
+void CahnHilliard<dims>::_update_variable_k() {
+	if(model->has_variable_k()) {
+		model->interfacial_coefficient(_sim_state.rho, _k, _k_der);
+	}
+}
+
+template<int dims>
 double CahnHilliard<dims>::average_mass() {
 	integrator->sync();
 
@@ -265,13 +287,19 @@ double CahnHilliard<dims>::average_mass() {
 template<int dims>
 double CahnHilliard<dims>::average_free_energy() {
 	integrator->sync();
+	_update_variable_k();
 
+	const bool variable_k = model->has_variable_k();
 	double fe = 0.;
 	const int N_bins = _sim_state.rho.bins();
 	#pragma omp parallel for schedule(static) reduction(+:fe)
 	for(int i = 0; i < N_bins; i++) {
 		double interfacial_contrib = 0.;
 		for(int species = 0; species < model->N_species(); species++) {
+			if(variable_k) {
+				interfacial_contrib += _sim_state.grid.interfacial_energy(_sim_state.rho, _k, species, i);
+				continue;
+			}
 			auto rho_grad = _sim_state.grid.gradient(_sim_state.rho, species, i);
 			for(int d = 0; d < dims; d++) {
 				interfacial_contrib += k_laplacian[species] * rho_grad[d] * rho_grad[d];
@@ -294,6 +322,7 @@ double CahnHilliard<dims>::average_pressure() {
 template<int dims>
 MultiField<double> CahnHilliard<dims>::pressure() {
 	integrator->sync();
+	_update_variable_k();
 	
 	MultiField<double> pressure_field(_sim_state.rho.bins(), model->N_species());
 	// serial on purpose: models that do not support the pressure call critical() (and hence exit()) from here
@@ -302,6 +331,11 @@ MultiField<double> CahnHilliard<dims>::pressure() {
 			// P = P_0 - 2 * k * rho * laplacian(rho) - k * |grad(rho)|^2
 			// i.e. P = rho * mu_gen - f_bulk - k * |grad(rho)|^2, where mu_gen is the generalised chemical potential
 			pressure_field(idx, species) = model->pressure(species, _sim_state.rho.species_view(idx));
+			if(model->has_variable_k()) {
+				pressure_field(idx, species) += _sim_state.rho(idx, species) * _sim_state.grid.interfacial_potential(_sim_state.rho, _k, _k_der, species, idx);
+				pressure_field(idx, species) -= _sim_state.grid.interfacial_energy(_sim_state.rho, _k, species, idx);
+				continue;
+			}
 			pressure_field(idx, species) -= 2 * _sim_state.rho(idx, species) * k_laplacian[species] * _sim_state.grid.laplacian(_sim_state.rho, species, idx);
 			auto rho_grad = _sim_state.grid.gradient(_sim_state.rho, species, idx);
 			for(int d = 0; d < dims; d++) {
@@ -316,12 +350,18 @@ MultiField<double> CahnHilliard<dims>::pressure() {
 template<int dims>
 MultiField<double> CahnHilliard<dims>::chemical_potential() {
 	integrator->sync();
+	_update_variable_k();
 	
+	const bool variable_k = model->has_variable_k();
 	MultiField<double> chemical_potential_field(_sim_state.rho.bins(), model->N_species());
 	model->der_bulk_free_energy(_sim_state.rho, chemical_potential_field);
 	#pragma omp parallel for schedule(static)
 	for(int idx = 0; idx < grid_size; idx++) {
 		for(int species = 0; species < model->N_species(); species++) {
+			if(variable_k) {
+				chemical_potential_field(idx, species) += _sim_state.grid.interfacial_potential(_sim_state.rho, _k, _k_der, species, idx);
+				continue;
+			}
 			chemical_potential_field(idx, species) -= 2 * k_laplacian[species] * _sim_state.grid.laplacian(_sim_state.rho, species, idx);
 		}
 	}

@@ -11,6 +11,11 @@ EulerMobilityCPU<dims>::EulerMobilityCPU(SimulationState<dims> &sim_state, FreeE
 	_flux = MultiField<Gradient<dims>>(this->_rho.bins(), this->_N_species);
 	_stochastic_flux = MultiField<Gradient<dims>>(this->_rho.bins(), this->_N_species);
 
+	if(model->has_variable_k()) {
+		_k = MultiField<double>(this->_rho.bins(), this->_N_species);
+		_k_der = MultiField<double>(this->_rho.bins(), this->_N_species);
+	}
+
 	_with_noise = this->template _config_optional_value<bool>(config, "mobility.with_noise", false);
 	
 	if(_with_noise) {
@@ -37,12 +42,21 @@ void EulerMobilityCPU<dims>::evolve() {
     MultiField<Gradient<dims>> &flux = _flux;
     MultiField<Gradient<dims>> &stochastic_flux = _stochastic_flux;
 
-    // 1) chemical potential mu = f'(rho) - 2*kappa*laplacian(rho)
+    // 1) chemical potential mu = f'(rho) - 2*kappa*laplacian(rho), or its generalisation if kappa depends on rho
     this->_model->der_bulk_free_energy(this->_rho, mu);
+    const bool variable_k = this->_model->has_variable_k();
+    if(variable_k) {
+        this->_model->interfacial_coefficient(this->_rho, _k, _k_der);
+    }
     #pragma omp parallel for schedule(static)
     for(int idx = 0; idx < this->_N_bins; idx++) {
         for(int s = 0; s < this->_model->N_species(); s++) {
-            mu(idx, s) -= 2.0 * this->_k_laplacian[s] * this->_grid.laplacian(this->_rho, s, idx);
+            if(variable_k) {
+                mu(idx, s) += this->_grid.interfacial_potential(this->_rho, _k, _k_der, s, idx);
+            }
+            else {
+                mu(idx, s) -= 2.0 * this->_k_laplacian[s] * this->_grid.laplacian(this->_rho, s, idx);
+            }
         }
     }
 
