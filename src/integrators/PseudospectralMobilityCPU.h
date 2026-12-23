@@ -237,7 +237,9 @@ private:
      *
      * where q² are the eigenvalues of (minus) the finite-difference laplacian, M0 = max(M) and A = max( 2 k M ).
      * Note that A is the maximum of the product: if M ~ ρ then k M stays bounded even where k is large. With a
-     * constant k, A = 2 k M0.
+     * constant k, A = 2 k M0. With several species, k_st couples them: the linear operator 2 M k q^4 (M = diag(M_s))
+     * is similar to the symmetric 2 M^1/2 k M^1/2, whose eigenvalues are bounded by the (diagonal) A_s =
+     * 2 max sum_t |k_st| (M_s M_t)^1/2, by Gershgorin's theorem.
      *
      * Computing the fluxes on the faces rather than spectrally matters: with spectral derivatives the ringing due to
      * steep interfaces makes the density of the dilute phase negative.

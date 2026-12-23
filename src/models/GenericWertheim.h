@@ -132,6 +132,12 @@ public:
 
 	void set_mobility(const MultiField<double> &rho, double M0, MultiField<double> &mobility) override;
 
+	bool supports_variable_k() const override {
+		return true;
+	}
+	void interfacial_coefficient(const MultiField<double> &rho, MultiField<double> &k, MultiField<double> &k_der) override;
+	void interfacial_coefficient(field_type *rho, float *k, float *k_der, int grid_size) override;
+
 	GET_NAME("Generic Wertheim free energy")
 
 private:
@@ -198,12 +204,49 @@ private:
 		}
 	};
 
+	/**
+	 * Used only if interfacial.type = "wertheim", all indexed by compact patch indices (n = _unique_patch_ids.size()):
+	 *  - _k_delta[i * n + j]: the bonding volume of patches i and j
+	 *  - _k_b2[i * n + j]: the square of their bond length
+	 *  - _k_n[s * n + i]: the number of patches i of species s
+	 */
+	std::vector<double> _k_delta, _k_b2, _k_n;
+	/// solutions of the mass-action equations used by interfacial_coefficient(), with the same layout as _all_Xs
+	std::vector<double> _k_Xs;
+
+	/// Scratch space of _cell_interfacial_coefficient, which carries no state between calls: each thread uses its own
+	struct KWorkspace {
+		std::vector<double> c, D, G, A, At, J, U, R, dX, dG, dA, P, Q, L, LD;
+		std::vector<int> piv_A, piv_At, piv_J;
+		void prepare(int n, int N_s) {
+			for(auto *v : {&D, &G, &A, &At, &J, &dG, &dA}) {
+				v->resize(n * n);
+			}
+			for(auto *v : {&U, &R, &dX, &P, &Q}) {
+				v->resize(N_s * n);
+			}
+			c.resize(n);
+			L.resize(N_s * N_s);
+			LD.resize(N_s);
+			for(auto *v : {&piv_A, &piv_At, &piv_J}) {
+				v->resize(n);
+			}
+		}
+	};
+
+	void _init_interfacial_coefficient(toml::table &config, const std::vector<int> &compact_idx);
+	/// k_st and dk_st/drho_u of a single cell, given the solution X (compact indices) of its mass-action equations.
+	/// Returns false if k is not positive semi-definite
+	bool _cell_interfacial_coefficient(const double *rhos, const double *X, double *k, double *k_der, KWorkspace &ws) const;
+
 	std::pair<int, int> _parse_interaction(std::string int_string, std::string context);
 	const toml::table &_as_table(const toml::node &elem, const std::string &array_name);
 	void _initial_X_guess(const SpeciesView<double> &rhos, double *Xs) const;
 	bool _solve_X_newton(const SpeciesView<double> &rhos, double *Xs, XSolverWorkspace &ws) const;
 	void _solve_X_fixed_point(const SpeciesView<double> &rhos, double *Xs) const;
 	void _update_X(const SpeciesView<double> &rhos, double *Xs, XSolverWorkspace &ws) const;
+	/// true if Xs solve the mass-action equations to round-off precision
+	bool _X_solves(const SpeciesView<double> &rhos, const double *Xs) const;
 };
 
 } /* namespace ch */

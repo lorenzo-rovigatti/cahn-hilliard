@@ -12,8 +12,8 @@ EulerMobilityCPU<dims>::EulerMobilityCPU(SimulationState<dims> &sim_state, FreeE
 	_stochastic_flux = MultiField<Gradient<dims>>(this->_rho.bins(), this->_N_species);
 
 	if(model->has_variable_k()) {
-		_k = MultiField<double>(this->_rho.bins(), this->_N_species);
-		_k_der = MultiField<double>(this->_rho.bins(), this->_N_species);
+		_k = MultiField<double>(this->_rho.bins(), this->_N_species * this->_N_species);
+		_k_der = MultiField<double>(this->_rho.bins(), this->_N_species * this->_N_species * this->_N_species);
 	}
 
 	_with_noise = this->template _config_optional_value<bool>(config, "mobility.with_noise", false);

@@ -37,7 +37,7 @@ protected:
 	field_type *_d_rho = nullptr; // points to sim_state.CUDA_rho
 	float *_d_rho_der = nullptr;
 
-    // k(rho) and dk/drho, allocated only if k depends on the density
+    // k(rho) and dk/drho, allocated only if k depends on the density (see FreeEnergyModel::interfacial_coefficient)
     float *_d_k = nullptr;
     float *_d_k_der = nullptr;
 

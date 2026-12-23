@@ -120,9 +120,31 @@ $$
 - **No loops**, as in the bulk theory.
 - **Uncorrelated bond directions.** Correlations between the bonds of a particle change the distances beyond the first neighbours, and hence the numerical prefactor.
 - **Slowly varying density.** The gradient expansion requires $\xi \gg b$. Features of the profile sharper than $b$ are not physically meaningful, even if they are well resolved numerically.
-- **One component with equivalent patches.** Mixtures require a matrix $k_{ij}(\{\rho\})$, including cross-gradient terms.
+- **Equivalent patches.** Sections 3 and 4 assume a single component with equivalent patches. Mixtures, and particles with patches of different types, require a matrix $k_{ij}(\{\rho\})$ that includes cross-gradient terms: see section 6.
 
-## 6. Choosing and testing b
+## 6. Mixtures
+
+With several species (`generic_wertheim`) the gradient term becomes $\sum_{st} k_{st} \nabla \rho_s \cdot \nabla \rho_t$, and equation (1) becomes a matrix equation: $k$ is half the $q^2$ coefficient of the matrix $(\rho S)^{-1}_{st}$, where $\rho S$ is the matrix of the density-density correlations of species $s$ and $t$.
+
+The tree sum of section 3 is generalised by following the arms that leave a particle through each of its patches. Let $n_{sa}$ be the number of patches of type $a$ of species $s$, $c_a = \sum_s n_{sa} \rho_s$ the density of patches of type $a$, $X_a$ the solution of the mass-action equations $X_a (1 + \sum_b \Delta_{ab} c_b X_b) = 1$, and $b_{ab}$ the length of an $a$-$b$ bond. A given patch $a$ is bonded to one of the patches $b$ of a particle of species $s$ with probability $\Delta_{ab} X_a X_b n_{sb} \rho_s$. The number of particles found along an arm satisfies a linear recursion over the patch types, whose solution gives $\rho S$ in closed form. Its $q^2$ term is
+
+$$
+\boxed{\;\beta k = \frac{1}{12}\, U (D \circ b^2) U^T, \qquad U = n \left(1 + D\, {\rm diag}(c)\right)^{-1}, \qquad D_{ab} = X_a \Delta_{ab} X_b\;} \qquad (5)
+$$
+
+where $\circ$ is the element-wise product. The checks of section 3 carry over:
+
+- with one species and one patch type, equation (5) reduces to equation (4);
+- at $q = 0$ the tree sum gives the Hessian of the ideal and bonding parts of the bulk free energy;
+- the tests compare equation (5) with the numerical $q^2$ derivative of the tree sum (`tests/test_variable_k.py`).
+
+The derivatives $\partial k_{st} / \partial \rho_u$, needed by the chemical potential, follow from $\partial X / \partial \rho_u$, given by the implicit-function theorem applied to the mass-action equations, and from $\partial A^{-1} = -A^{-1} (\partial A) A^{-1}$.
+
+**Sign.** Equation (5) can be written as $k = B (\Delta \circ b^2) B^T$, with $B = n A^{-1} {\rm diag}(X)$. Hence $k$ is positive semi-definite if the matrix $\Delta \circ b^2$ is, which is the case if all bonds join patches of the same type. It need not be otherwise. For a mixture of A and B particles with $M$ patches each, in which A patches bond only to B patches, $k$ has the eigenvalue $-b^2 M^2 \Delta / 12$ at every density if $\rho_A = \rho_B$. Bonded neighbours have different compositions, so composition modulations on the scale of a bond lower the free energy. A negative gradient coefficient means that the square-gradient expansion is not valid, and the code stops if $k$ is not positive semi-definite.
+
+**Null directions.** $k$ has rank at most equal to the number of patch types. If there are more species than patch types, some combinations of the densities do not change the density of any patch type, and in this approximation they cost no gradient energy. The ideal and excluded-volume contributions neglected here would make them positive.
+
+## 7. Choosing and testing b
 
 $b$ is the only new parameter. It can be measured in simulations as the root-mean-square distance between the centres of bonded particles.
 

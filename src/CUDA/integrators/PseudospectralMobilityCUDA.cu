@@ -16,7 +16,7 @@ __constant__ float c_psm_k_laplacian[MAX_N_SPECIES]; // constant interfacial coe
 
 #define MAXIMA_THREADS 256
 
-// maxima[s] = max(0, max_i M_i) and maxima[N_species + s] = max(0, max_i k_i M_i) over the cells i of species s. One
+// maxima[s] = max(0, max_i M_i) and maxima[N_species + s] = max_i sum_t |k_st,i| (M_s,i M_t,i)^1/2 over the cells i of species s. One
 // row of blocks (blockIdx.y) per species. maxima must be zeroed beforehand: since all the values are non-negative,
 // their order is that of their bit patterns, and atomicMax on unsigned long long can be used
 __global__ void _maxima_kernel(const field_type *mobility, const float *k, double *maxima, int size, int N_species) {
@@ -24,14 +24,18 @@ __global__ void _maxima_kernel(const field_type *mobility, const float *k, doubl
 
     const int species = blockIdx.y;
     const field_type *M_s = mobility + species * size;
-    const float *k_s = (k != nullptr) ? k + species * size : nullptr;
 
     double M_max = 0.0, kM_max = 0.0;
     for(int i = blockIdx.x * blockDim.x + threadIdx.x; i < size; i += blockDim.x * gridDim.x) {
         double M = M_s[i];
         M_max = fmax(M_max, M);
-        if(k_s != nullptr) {
-            kM_max = fmax(kM_max, (double) k_s[i] * M);
+        if(k != nullptr) {
+            // the Gershgorin bound of the largest eigenvalue of M^1/2 k M^1/2 (see PseudospectralMobilityCPU.h)
+            double kM = 0.0;
+            for(int t = 0; t < N_species; t++) {
+                kM += fabs((double) k[(species * N_species + t) * size + i]) * sqrt(fmax(M, 0.0) * fmax((double) mobility[t * size + i], 0.0));
+            }
+            kM_max = fmax(kM_max, kM);
         }
     }
     s_M[threadIdx.x] = M_max;

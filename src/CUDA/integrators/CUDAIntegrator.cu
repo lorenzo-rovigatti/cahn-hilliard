@@ -10,10 +10,10 @@
 #include "../grid_utils.cuh"
 
 template<int dims>
-__global__ void _add_interfacial_potential_kernel(const field_type *rho, const float *k, const float *k_der, float *rho_der, int size, int grid_size, int bits, float dx) {
+__global__ void _add_interfacial_potential_kernel(const field_type *rho, const float *k, const float *k_der, float *rho_der, int size, int grid_size, int bits, float dx, int N_species) {
     if(IND >= grid_size) return;
 
-    rho_der[IND] += _cell_interfacial_potential<dims>(size, bits, rho, k, k_der, IND, dx);
+    rho_der[IND] += _cell_interfacial_potential<dims>(size, bits, rho, k, k_der, IND, dx, N_species);
 }
 
 namespace ch {
@@ -39,8 +39,10 @@ CUDAIntegrator<dims>::CUDAIntegrator(SimulationState<dims> &sim_state,FreeEnergy
     this->_d_mobility = sim_state.CUDA_mobility;
 
     if(model->has_variable_k()) {
-        CUDA_SAFE_CALL(cudaMalloc((void **) &this->_d_k, d_der_vec_size));
-        CUDA_SAFE_CALL(cudaMalloc((void **) &this->_d_k_der, d_der_vec_size));
+        // k is a N_species x N_species matrix and k_der a N_species^3 tensor in each bin
+        const size_t N_s = model->N_species();
+        CUDA_SAFE_CALL(cudaMalloc((void **) &this->_d_k, sizeof(float) * this->_N_bins * N_s * N_s));
+        CUDA_SAFE_CALL(cudaMalloc((void **) &this->_d_k_der, sizeof(float) * this->_N_bins * N_s * N_s * N_s));
     }
 
     _CPU_GPU();
@@ -63,7 +65,7 @@ void CUDAIntegrator<dims>::_add_variable_k_potential() {
 
     const int bits = (int) std::round(std::log2(this->_N_per_dim));
     const int blocks = _grid_size / BLOCK_SIZE + 1;
-    _add_interfacial_potential_kernel<dims><<<blocks, BLOCK_SIZE>>>(_d_rho, _d_k, _d_k_der, _d_rho_der, this->_N_bins, _grid_size, bits, this->_dx);
+    _add_interfacial_potential_kernel<dims><<<blocks, BLOCK_SIZE>>>(_d_rho, _d_k, _d_k_der, _d_rho_der, this->_N_bins, _grid_size, bits, this->_dx, this->_model->N_species());
 }
 
 template<int dims>

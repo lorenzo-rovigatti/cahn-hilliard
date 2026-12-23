@@ -176,31 +176,39 @@ __device__ float _cell_laplacian(int size, int N, int bits, number *field, int i
     return laplacian;
 }
 
-/// the device version of Grid::interfacial_potential(): -2 div(k grad(rho)) + k' |grad(rho)|^2, with k interpolated on
-/// the faces. idx is a global index (species * size + rel_idx). The differences of rho are computed in the precision
-/// of the field, and the rest in single precision
+/// the device version of Grid::interfacial_potential():
+/// -2 sum_t div(k_ut grad(rho_t)) + sum_st dk_st/drho_u grad(rho_s) . grad(rho_t), with k interpolated on the faces.
+/// idx is a global index (u * size + rel_idx), and component c of k and k_der is stored at c * size + rel_idx (see
+/// FreeEnergyModel::interfacial_coefficient). The differences of rho are computed in the precision of the field, and
+/// the rest in single precision
 template<int dims>
-__device__ float _cell_interfacial_potential(int size, int bits, const field_type *rho, const float *k, const float *k_der, int idx, float dx) {
-    const int base_idx = (idx >> (dims * bits)) * size;
-    const int rel_idx = idx - base_idx;
+__device__ float _cell_interfacial_potential(int size, int bits, const field_type *rho, const float *k, const float *k_der, int idx, float dx, int N_species) {
+    const int u = idx >> (dims * bits);
+    const int rel_idx = idx - u * size;
     const int mask = (1 << bits) - 1;
 
-    const field_type rho_idx = rho[idx];
-    const float k_idx = k[idx];
     float div = 0.f, grad_sqr = 0.f;
     #pragma unroll
     for(int d = 0; d < dims; d++) {
-        const int idx_n = base_idx + _grid_next(rel_idx, d, bits, mask);
-        const int idx_p = base_idx + _grid_prev(rel_idx, d, bits, mask);
-        const float grad_n = (float) (rho[idx_n] - rho_idx) / dx;
-        const float grad_p = (float) (rho_idx - rho[idx_p]) / dx;
-        const float k_n = 0.5f * (k_idx + k[idx_n]);
-        const float k_p = 0.5f * (k_idx + k[idx_p]);
-        div += (k_n * grad_n - k_p * grad_p) / dx;
-        grad_sqr += grad_n * grad_n + grad_p * grad_p;
+        const int rel_n = _grid_next(rel_idx, d, bits, mask);
+        const int rel_p = _grid_prev(rel_idx, d, bits, mask);
+        for(int t = 0; t < N_species; t++) {
+            const field_type rho_t = rho[t * size + rel_idx];
+            const float grad_n_t = (float) (rho[t * size + rel_n] - rho_t) / dx;
+            const float grad_p_t = (float) (rho_t - rho[t * size + rel_p]) / dx;
+            const int c = (u * N_species + t) * size;
+            const float k_idx = k[c + rel_idx];
+            div += (0.5f * (k_idx + k[c + rel_n]) * grad_n_t - 0.5f * (k_idx + k[c + rel_p]) * grad_p_t) / dx;
+            for(int s = 0; s < N_species; s++) {
+                const field_type rho_s = rho[s * size + rel_idx];
+                const float grad_n_s = (float) (rho[s * size + rel_n] - rho_s) / dx;
+                const float grad_p_s = (float) (rho_s - rho[s * size + rel_p]) / dx;
+                grad_sqr += k_der[((u * N_species + s) * N_species + t) * size + rel_idx] * (grad_n_s * grad_n_t + grad_p_s * grad_p_t);
+            }
+        }
     }
 
-    return -2.f * div + 0.5f * k_der[idx] * grad_sqr;
+    return -2.f * div + 0.5f * grad_sqr;
 }
 
 #endif /* SRC_CUDA_GRID_UTILS_CUH_ */

@@ -22,7 +22,7 @@ The tests are written in Python (they need `pytest` and `numpy`) and run the com
 - `tests/test_landau.py`: mass conservation and regression tests for the Landau free energy.
 - `tests/test_wertheim.py`: the chemical potential and the free energy printed by the code are compared with an independent Python implementation of the Wertheim models (`tests/wertheim_reference.py`), in 1D, 2D and 3D and with `distance_scaling_factor` different from 1. It also checks that Allen-Cahn runs relax to the analytical state with `mu = h`, that Cahn-Hilliard runs conserve the mass of each species and never increase the free energy, that `simple_wertheim` and `saleh` give the same trajectories as the equivalent `generic_wertheim` models, and compares a few runs with stored references.
 - `tests/test_mobility.py`: runs with `linear`, `regularised` and `free_energy` mobilities are compared with an independent Python integrator, also with `distance_scaling_factor` different from 1.
-- `tests/test_variable_k.py`: free energy, chemical potential and dynamics with `interfacial.type = "wertheim"`, and its input validation.
+- `tests/test_variable_k.py`: free energy, chemical potential and dynamics with `interfacial.type = "wertheim"`, for `simple_wertheim` and `generic_wertheim`, and its input validation. The closed form of the matrix `k` of `generic_wertheim` is checked against the numerical $q^2$ coefficient of the inverse structure factor of the bonded trees.
 - `tests/test_integrators.py`: cross-checks between integrators (`bailo` vs `euler`, `pseudospectral_mobility` with a constant mobility vs `pseudospectral`, `pseudospectral_mobility` with `pseudospectral.face_fluxes = true` vs `euler_mobility`) and input validation.
 - `tests/test_cuda.py`: each run is performed with `use_CUDA = false` and `true` and the results are compared (Landau and Wertheim models, all CUDA integrators, all the mobilities available on the GPU, and the density-dependent interfacial coefficient). These tests are skipped if the binaries were compiled without CUDA support or no GPU is available. The CUDA kernels compute the chemical potential in single precision, so the tolerance is `2e-5` (`2e-4` for builds compiled with `-DCUDA_FIELD_FLOAT`); set `CH_CUDA_RTOL` to override it.
 
@@ -43,6 +43,7 @@ The sections below describe the input keys. Non-mandatory options show their def
 - `k` (single value or array, required): interfacial penalty coefficient(s). The code accepts either a single numeric value (applied to all species) or an array with one value per species. Values may only be specified as floating point numbers. It must not be set if `interfacial.type = "wertheim"`.
 - `interfacial.type` (string, optional, default: `"constant"`): `constant` uses `k`, `wertheim` computes a density-dependent coefficient; see [Interfacial term](#interfacial-term).
 - `interfacial.bond_length` (double, required if `interfacial.type = "wertheim"`): root-mean-square distance between the centres of two bonded particles, in user units.
+- `interfacial.bond_lengths` (array of tables, optional, `generic_wertheim` only): per-pair overrides of `interfacial.bond_length`, e.g. `[{ interaction = "0-1", value = 20.0 }]`, where `interaction` names two patch types.
 - `dt` (double, required): time step used by the integrator.
 - `dx` (double, optional, default: `1.0`): physical bin size (units used by the user). The code rescales `dx` internally according to `distance_scaling_factor`.
 - `distance_scaling_factor` (double, optional, default: `1.0`): rescales user lengths to the internal units. Internally the code multiplies `dx` by `user_to_internal` and rescales `k` and densities accordingly; changing this can improve numerical stability for particular models.
@@ -255,7 +256,7 @@ $$
 \mu = f_{\rm bulk}'(\rho) - 2 \nabla \cdot \left(k \nabla \rho\right) + k'(\rho) |\nabla \rho|^2,
 $$
 
-discretised as the exact derivative of the discrete free energy. This option requires `free_energy = "simple_wertheim"` and the `euler_mobility` or `pseudospectral_mobility` integrators, on either CPU or CUDA. Since `k` is large in the dilute phase, the largest stable `dt` can be much smaller than with a constant `k` if the mobility does not vanish with the density: use it with the `linear` mobility.
+discretised as the exact derivative of the discrete free energy. This option requires `free_energy = "simple_wertheim"` or `generic_wertheim` (see [below](#mixtures)) and the `euler_mobility` or `pseudospectral_mobility` integrators, on either CPU or CUDA. Since `k` is large in the dilute phase, the largest stable `dt` can be much smaller than with a constant `k` if the mobility does not vanish with the density: use it with the `linear` mobility.
 
 With this option `pseudospectral_mobility` computes the fluxes with the same finite differences of `euler_mobility` (spectral derivatives would make the density of the dilute phase negative close to steep interfaces), and uses Fourier transforms only to invert the stabilising operator:
 
@@ -264,6 +265,26 @@ $$
 $$
 
 where $M_0$ is the largest mobility and $q^2$ are the eigenvalues of the finite-difference laplacian. The two integrators thus converge to the same solution as `dt` decreases, but `pseudospectral_mobility` is stable with a much larger `dt`. `pseudospectral.use_gmres` is not supported, and `pseudospectral.use_dealias` is ignored.
+
+### Mixtures
+
+With `generic_wertheim` the interfacial coefficient is a symmetric matrix, and the free energy density contains cross-gradient terms:
+
+$$
+\beta f_{\rm int} = \sum_{st} k_{st}(\{\rho\}) \nabla \rho_s \cdot \nabla \rho_t, \qquad k = \frac{1}{12}\, U (D \circ b^2) U^T, \qquad U = n \left(1 + D\, {\rm diag}(c)\right)^{-1},
+$$
+
+where $n_{sa}$ is the number of patches of type $a$ carried by species $s$, $c_a = \sum_s n_{sa} \rho_s$ is the density of patches of type $a$, $D_{ab} = X_a \Delta_{ab} X_b$, $b_{ab}$ is the length of an $a$-$b$ bond (`interfacial.bond_length`, or the matching entry of `interfacial.bond_lengths`) and $\circ$ is the element-wise product. With a single species this is the expression above. The chemical potential of species $u$ is
+
+$$
+\mu_u = f'_{{\rm bulk}, u} - 2 \sum_t \nabla \cdot \left(k_{ut} \nabla \rho_t\right) + \sum_{st} \frac{\partial k_{st}}{\partial \rho_u} \nabla \rho_s \cdot \nabla \rho_t,
+$$
+
+and `pseudospectral_mobility` replaces $\max(k M)$ of species $s$ by $\max \sum_t |k_{st}| \sqrt{M_s M_t}$, a bound of the largest eigenvalue of $M^{1/2} k M^{1/2}$.
+
+$k$ is positive semi-definite if all bonds join patches of the same type, but not in general: if patches bond only to patches of another type (e.g. A-B networks), bonded neighbours have different compositions, the expansion favours composition modulations on the scale of a bond and $k$ has a negative eigenvalue. Since the dynamics would then be ill-posed, the simulation stops as soon as $k$ is not positive semi-definite in some cell. This is checked on the CPU at every step, and in CUDA runs for the initial configuration and every time the energy is printed. If there are more species than patch types, $k$ has null directions: combinations of the densities that do not change the density of any patch type cost no gradient energy. See [the note](docs/density_dependent_k.md#6-mixtures) for the derivation.
+
+Since $k$ and its derivatives require a few small linear solves per cell, for the three-species model of the tests this option makes a time step 2 (`pseudospectral_mobility`) to 5 (`euler_mobility`) times slower than with a constant `k` on the CPU, and 1.5 to 2 times slower on the GPU.
 
 ## Free energy models
 

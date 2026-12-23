@@ -16,6 +16,8 @@ import pytest
 from helpers import BUILD_DIR, DIMS, load_species, max_rel_diff, read_energy, run, write_species
 from test_wertheim import CASES, N_PER_DIM, random_field
 from test_variable_k import config as variable_k_base_config
+from test_variable_k import generic_config as generic_k_config
+from test_wertheim import random_field as generic_random_field
 
 
 def _is_float_build():
@@ -322,6 +324,22 @@ def test_variable_k(tmp_path, integrator, dt, mobility, dim):
         return variable_k_config(dim, integrator, dt, 4000, MOBILITIES[mobility], use_cuda, "distance_scaling_factor = 2.0")
 
     check_agreement(*run_cpu_and_gpu(tmp_path, dim, 1, make_config))
+
+
+@pytest.mark.parametrize("dim", DIMS)
+@pytest.mark.parametrize("integrator,dt", [("euler_mobility", 1e-6), ("pseudospectral_mobility", 1e-4)])
+def test_generic_variable_k(tmp_path, integrator, dt, dim):
+    """generic_wertheim with interfacial.type = "wertheim": k is a matrix, which couples the species"""
+    rhos = generic_random_field(CASES["generic"], dim)
+    write_species(tmp_path / "init.dat", rhos)
+
+    def make_config(use_cuda):
+        return generic_k_config(
+            dim, steps=2000, dt=dt, load_from=f'"{tmp_path / "init.dat"}"', use_CUDA=use_cuda, integrator=f'"{integrator}"',
+            mobility='{ type = "linear", D = 2e4 }', pseudospectral="{ S = 5000.0 }", distance_scaling_factor=2.0,
+        )
+
+    check_agreement(*run_cpu_and_gpu(tmp_path, dim, 3, make_config))
 
 
 def test_variable_k_large_dt(tmp_path):

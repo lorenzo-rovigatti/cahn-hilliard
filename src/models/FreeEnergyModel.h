@@ -72,12 +72,21 @@ public:
 		return false;
 	}
 
-	/// evaluate k(rho) and its derivative dk/drho (internal units) in each bin
+	/**
+	 * Evaluate the (symmetric) matrix of interfacial coefficients k_st(rho), which enters the free energy as
+	 * sum_st k_st grad(rho_s) . grad(rho_t), and its derivatives dk_st / drho_u (internal units) in each bin. With N
+	 * species, k has N^2 components, k(idx, s * N + t), and k_der has N^3 components, k_der(idx, (u * N + s) * N + t).
+	 * With a single species these are just k and dk/drho.
+	 */
 	virtual void interfacial_coefficient(const MultiField<double> &rho, MultiField<double> &k, MultiField<double> &k_der) {
 		critical("this model does not support a density-dependent interfacial coefficient");
 	}
 
-	/// the same as above, on the GPU: rho, k and k_der are device arrays of grid_size elements
+	/**
+	 * The same as above, on the GPU: rho is a device array of grid_size = N_bins * N elements, k and k_der of
+	 * N_bins * N^2 and N_bins * N^3 elements, with component c of bin idx stored at c * N_bins + idx. It may use
+	 * quantities computed by the last call to der_bulk_free_energy(), which must have been made with the same rho.
+	 */
 	virtual void interfacial_coefficient(field_type *rho, float *k, float *k_der, int grid_size) {
 		critical("this model does not support a density-dependent interfacial coefficient in CUDA simulations");
 	}

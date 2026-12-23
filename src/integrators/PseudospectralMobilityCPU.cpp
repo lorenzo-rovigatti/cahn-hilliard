@@ -151,8 +151,8 @@ PseudospectralMobilityCPU<dims>::PseudospectralMobilityCPU(SimulationState<dims>
         }
 
         if(model->has_variable_k()) {
-            _k = MultiField<double>(this->_N_bins, this->_N_species);
-            _k_der = MultiField<double>(this->_N_bins, this->_N_species);
+            _k = MultiField<double>(this->_N_bins, this->_N_species * this->_N_species);
+            _k_der = MultiField<double>(this->_N_bins, this->_N_species * this->_N_species * this->_N_species);
         }
         _face_flux = MultiField<Gradient<dims>>(this->_N_bins, this->_N_species);
 
@@ -423,7 +423,14 @@ void PseudospectralMobilityCPU<dims>::_evolve_face_fluxes() {
             kM_max = 0.0;
             #pragma omp parallel for schedule(static) reduction(max:kM_max)
             for(int idx = 0; idx < this->_N_bins; idx++) {
-                kM_max = std::max(kM_max, _k(idx, s) * this->_sim_state.mobility(idx, s));
+                // with several species the interfacial term couples them: the Gershgorin bound of the largest
+                // eigenvalue of M^1/2 k M^1/2 (see _evolve_face_fluxes in the header)
+                double kM = 0.0;
+                for(int t = 0; t < this->_N_species; t++) {
+                    const double M_st = std::max(this->_sim_state.mobility(idx, s), 0.0) * std::max(this->_sim_state.mobility(idx, t), 0.0);
+                    kM += std::fabs(_k(idx, s * this->_N_species + t)) * std::sqrt(M_st);
+                }
+                kM_max = std::max(kM_max, kM);
             }
         }
 

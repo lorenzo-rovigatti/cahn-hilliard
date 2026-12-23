@@ -93,6 +93,48 @@ class WertheimModel:
             f += rhos[i] * sum(np.log(Xs[a]) - 0.5 * Xs[a] + 0.5 for a in species_patches)
         return f
 
+    def patch_counts(self):
+        """n[i, a]: the number of patches of type a carried by species i."""
+        n = np.zeros((self.n_species, self._delta_matrix.shape[0]))
+        for i, species_patches in enumerate(self.patches):
+            for a in species_patches:
+                n[i, a] += 1
+        return n
+
+    def interfacial_coefficient(self, rhos, b2):
+        """Matrix of interfacial coefficients k_ij(rho) (see docs/density_dependent_k.md), shape
+        (n_species, n_species, ...); b2[a, b] is the squared length of an a-b bond."""
+        rhos = np.asarray(rhos, dtype=np.float64)
+        shape = rhos.shape[1:]
+        flat = rhos.reshape(self.n_species, -1)
+        Xs = self.X(flat)
+        n = self.patch_counts()
+        k = np.empty((self.n_species, self.n_species, flat.shape[1]))
+        for cell in range(flat.shape[1]):
+            c = n.T @ flat[:, cell]
+            D = Xs[:, cell, None] * self._delta_matrix * Xs[None, :, cell]
+            U = n @ np.linalg.inv(np.eye(len(c)) + D * c[None, :])
+            k[:, :, cell] = U @ (D * b2) @ U.T / 12.0
+        return k.reshape((self.n_species, self.n_species) + shape)
+
+    def inverse_structure_factor(self, rhos, w):
+        """(rho S)^-1, an n_species x n_species matrix, of a homogeneous state in which the clusters are trees whose
+        a-b bonds have form factor w[a, b]. Used to check interfacial_coefficient: k = (1/2) d(rho S)^-1 / dq^2 if
+        w = 1 - q^2 b^2 / 6. It is computed by summing over the arms of the trees, independently of the closed form."""
+        rhos = np.asarray(rhos, dtype=np.float64)
+        n = self.patch_counts()
+        Xs = self.X(rhos[:, None])[:, 0]
+        n_types = len(Xs)
+        # pi[a, s, b]: probability that a given patch of type a is bonded to one of the patches b of a particle of
+        # species s
+        pi = np.einsum("ab,sb,a,b,s->asb", self._delta_matrix, n, Xs, Xs, rhos)
+        # an arm leaving through a patch a reaches a particle of species s, and continues through all its patches
+        # but the bonded one: H[a, t] is the (weighted) number of particles of species t found along the arm
+        Q = np.einsum("asb,ab->as", pi, w)
+        R = np.einsum("asb,ab,sc->ac", pi, w, n) - np.einsum("asc,ac->ac", pi, w)
+        H = np.linalg.solve(np.eye(n_types) - R, Q)
+        return np.linalg.inv(np.diag(rhos) + np.einsum("s,sa,at->st", rhos, n, H))
+
 
 def simple_wertheim(valence, B2, delta):
     return WertheimModel(patches=[[0] * valence], delta={(0, 0): delta}, B2=[[B2]])

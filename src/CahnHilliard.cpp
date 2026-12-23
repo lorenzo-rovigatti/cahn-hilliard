@@ -81,8 +81,8 @@ CahnHilliard<dims>::CahnHilliard(SimulationState<dims> &sim_state, FreeEnergyMod
 	_sim_state.rho = MultiField<double>(grid_size, model->N_species());
 	_sim_state.mobility = MultiField<double>(grid_size, model->N_species());
 	if(model->has_variable_k()) {
-		_k = MultiField<double>(grid_size, model->N_species());
-		_k_der = MultiField<double>(grid_size, model->N_species());
+		_k = MultiField<double>(grid_size, model->N_species() * model->N_species());
+		_k_der = MultiField<double>(grid_size, model->N_species() * model->N_species() * model->N_species());
 	}
 
 	if(!config["initial_density"] && !config["load_from"]) {
@@ -183,6 +183,10 @@ CahnHilliard<dims>::CahnHilliard(SimulationState<dims> &sim_state, FreeEnergyMod
 	}
 
 	V_bin = CUB(dx);
+
+	// k(rho) of the initial configuration: this checks that the model can compute it (e.g. that it is positive
+	// semi-definite) also in CUDA runs, where it is computed on the CPU (and hence checked) only when printing
+	_update_variable_k();
 
 	// we need to build the mobility object before building the integrator, since CUDA integrators
 	// need to allocate device memory for mobility
