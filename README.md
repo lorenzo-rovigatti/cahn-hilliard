@@ -24,7 +24,7 @@ The tests are written in Python (they need `pytest` and `numpy`) and run the com
 - `tests/test_mobility.py`: runs with `linear`, `regularised` and `free_energy` mobilities are compared with an independent Python integrator, also with `distance_scaling_factor` different from 1.
 - `tests/test_variable_k.py`: free energy, chemical potential and dynamics with `interfacial.type = "wertheim"`, and its input validation.
 - `tests/test_integrators.py`: cross-checks between integrators (`bailo` vs `euler`, `pseudospectral_mobility` with a constant mobility vs `pseudospectral`) and input validation.
-- `tests/test_cuda.py`: each run is performed with `use_CUDA = false` and `true` and the results are compared (Landau and Wertheim models, all CUDA integrators). These tests are skipped if the binaries were compiled without CUDA support or no GPU is available. The CUDA kernels compute the chemical potential in single precision, so the tolerance is `2e-5` (`2e-4` for builds compiled with `-DCUDA_FIELD_FLOAT`); set `CH_CUDA_RTOL` to override it.
+- `tests/test_cuda.py`: each run is performed with `use_CUDA = false` and `true` and the results are compared (Landau and Wertheim models, all CUDA integrators, all the mobilities available on the GPU, and the density-dependent interfacial coefficient). These tests are skipped if the binaries were compiled without CUDA support or no GPU is available. The CUDA kernels compute the chemical potential in single precision, so the tolerance is `2e-5` (`2e-4` for builds compiled with `-DCUDA_FIELD_FLOAT`); set `CH_CUDA_RTOL` to override it.
 
 The reference files used by the regression tests can be regenerated with `tests/generate_landau_references.py` and `tests/generate_wertheim_references.py`. Do it only when a change of the results is intended.
 
@@ -148,7 +148,7 @@ The code implements several time integrators. Choose one with the `integrator` k
 | `euler` | no | yes | yes |
 | `euler_mobility` | yes | no | yes |
 | `pseudospectral` | no | yes | yes |
-| `pseudospectral_mobility` | yes | no | no |
+| `pseudospectral_mobility` | yes | no | yes (without GMRES) |
 | `bailo` | no | no | no |
 
 When `use_CUDA = true`, a CUDA implementation is selected where one exists. CUDA support must be enabled at build time.
@@ -173,7 +173,7 @@ When `use_CUDA = true`, a CUDA implementation is selected where one exists. CUDA
   - `pseudospectral.gmres_restart` (integer, optional, default: `30`): GMRES restart length.
   - `pseudospectral.gmres_max_iter` (integer, optional, default: `200`): maximum GMRES iterations.
   - `pseudospectral.gmres_tol` (double, optional, default: `1e-10`): GMRES convergence tolerance.
-  - Use when: mobility varies and the stability benefits of a semi-implicit spectral solver are useful. This integrator supports `CH` only and is CPU-only.
+  - Use when: mobility varies and the stability benefits of a semi-implicit spectral solver are useful. This integrator supports `CH` only. The CUDA version does not support `pseudospectral.use_gmres` and ignores `pseudospectral.single_precision_inverse_fft`.
 
 - `bailo` — implicit finite-volume integrator
   - Description: finite-volume scheme using expansive/contractive free-energy splitting and a nonlinear solve.
@@ -230,7 +230,7 @@ Mobility is selected with `mobility.type` and is used by the integrator to const
 - `regularised`: regularises the mobility near zero density, $M \rho / (\rho + \rho_{\rm min})$. Requires `mobility.rho_min` (a density, in user units).
 - `gel`: Landau gel mobility. Requires `mobility.phi_critical`, `mobility.c_0`, `mobility.M_c`, and `landau.epsilon`.
 
-Non-constant mobility requires `euler_mobility` or `pseudospectral_mobility`. In CUDA simulations only `constant` and `free_energy` mobilities are supported (and `free_energy` only for models that implement it on the GPU, currently `simple_wertheim`).
+Non-constant mobility requires `euler_mobility` or `pseudospectral_mobility`. In CUDA simulations all mobilities but `gel` are supported (and `free_energy` only for models that implement it on the GPU, currently `simple_wertheim`).
 
 ## Interfacial term
 
@@ -254,7 +254,7 @@ $$
 \mu = f_{\rm bulk}'(\rho) - 2 \nabla \cdot \left(k \nabla \rho\right) + k'(\rho) |\nabla \rho|^2,
 $$
 
-discretised as the exact derivative of the discrete free energy. This option requires `free_energy = "simple_wertheim"` and the CPU version of the `euler_mobility` or `pseudospectral_mobility` integrators. Since `k` is large in the dilute phase, the largest stable `dt` can be much smaller than with a constant `k` if the mobility does not vanish with the density: use it with the `linear` mobility.
+discretised as the exact derivative of the discrete free energy. This option requires `free_energy = "simple_wertheim"` and the `euler_mobility` or `pseudospectral_mobility` integrators, on either CPU or CUDA. Since `k` is large in the dilute phase, the largest stable `dt` can be much smaller than with a constant `k` if the mobility does not vanish with the density: use it with the `linear` mobility.
 
 With this option `pseudospectral_mobility` computes the fluxes with the same finite differences of `euler_mobility` (spectral derivatives would make the density of the dilute phase negative close to steep interfaces), and uses Fourier transforms only to invert the stabilising operator:
 

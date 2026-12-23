@@ -112,6 +112,12 @@ void SimpleWertheim::interfacial_coefficient(const MultiField<double> &rho, Mult
     }
 }
 
+void SimpleWertheim::interfacial_coefficient(field_type *rho, float *k, float *k_der, int grid_size) {
+#ifndef NOCUDA
+    simple_wertheim_interfacial_coefficient(rho, k, k_der, grid_size, _k_zero_density, 2.0 * _two_valence_delta);
+#endif
+}
+
 double SimpleWertheim::_X(double rho) {
     return (-1.0 + std::sqrt(1.0 + 2.0 * _two_valence_delta * rho)) / (_two_valence_delta * rho);
 }

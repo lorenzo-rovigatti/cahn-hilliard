@@ -28,10 +28,18 @@ public:
 protected:
     void _CPU_GPU();
 
+    /// if k depends on the density, adds the interfacial part of the chemical potential to _d_rho_der, which must
+    /// already contain the bulk part. Leaves k(rho) in _d_k
+    void _add_variable_k_potential();
+
     int _d_vec_size;
 	MultiField<field_type> _h_rho;
 	field_type *_d_rho = nullptr; // points to sim_state.CUDA_rho
 	float *_d_rho_der = nullptr;
+
+    // k(rho) and dk/drho, allocated only if k depends on the density
+    float *_d_k = nullptr;
+    float *_d_k_der = nullptr;
 
     MultiField<field_type> _h_mobility;
 	field_type *_d_mobility = nullptr; // points to sim_state.CUDA_mobility

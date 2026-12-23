@@ -167,7 +167,12 @@ void EulerMobilityCUDA<dims>::evolve() {
     this->_model->der_bulk_free_energy(this->_d_rho, this->_d_rho_der, this->_grid_size);
 
     const int blocks = this->_grid_size / BLOCK_SIZE + 1;
-    _EulerMobility_add_surface_term_kernel<dims><<<blocks, BLOCK_SIZE>>>(this->_d_rho, this->_d_rho_der, this->_dx);
+    if(this->_model->has_variable_k()) {
+        this->_add_variable_k_potential();
+    }
+    else {
+        _EulerMobility_add_surface_term_kernel<dims><<<blocks, BLOCK_SIZE>>>(this->_d_rho, this->_d_rho_der, this->_dx);
+    }
     _EulerMobility_compute_flux_kernel<dims><<<blocks, BLOCK_SIZE>>>(_d_flux, this->_d_rho, this->_d_rho_der, this->_d_mobility, this->_d_rand_states, this->_dx, _with_noise);
     _EulerMobility_integrate_kernel<dims><<<blocks, BLOCK_SIZE>>>(this->_d_rho, _d_flux, this->_dx, this->_dt);
 

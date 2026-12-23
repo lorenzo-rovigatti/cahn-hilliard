@@ -13,8 +13,9 @@ import os
 import numpy as np
 import pytest
 
-from helpers import BUILD_DIR, load_species, max_rel_diff, run, write_species
+from helpers import BUILD_DIR, DIMS, load_species, max_rel_diff, read_energy, run, write_species
 from test_wertheim import CASES, N_PER_DIM, random_field
+from test_variable_k import config as variable_k_base_config
 
 
 def _is_float_build():
@@ -63,14 +64,14 @@ def run_cpu_and_gpu(tmp_path, dim, n_species, make_config):
     return init, results[False], results[True]
 
 
-def check_agreement(init, cpu, gpu, conserved=None):
+def check_agreement(init, cpu, gpu, conserved=None, rtol=RTOL):
     """conserved lists the species whose mass must be conserved (default: all of them)"""
     assert np.all(np.isfinite(gpu)), "The GPU run produced NaNs or infinities"
     evolution = max_rel_diff(cpu, init)
     assert evolution > MIN_EVOLUTION, f"The configuration barely evolved ({evolution:.1e}), the test is meaningless"
     for species, (c, g) in enumerate(zip(cpu, gpu)):
         diff = max_rel_diff(g, c)
-        assert diff < RTOL, f"Species {species}: GPU and CPU differ by {diff:.1e} (relative), tolerance {RTOL:.1e}"
+        assert diff < rtol, f"Species {species}: GPU and CPU differ by {diff:.1e} (relative), tolerance {rtol:.1e}"
     # mass conservation on the GPU, species by species
     conserved = list(range(len(init))) if conserved is None else conserved
     axes = tuple(range(1, init.ndim))
@@ -81,7 +82,7 @@ LANDAU_N = {1: 64, 2: 64, 3: 32}
 
 
 @pytest.mark.parametrize("dim", [1, 2, 3])
-@pytest.mark.parametrize("integrator", ["euler", "euler_mobility", "pseudospectral"])
+@pytest.mark.parametrize("integrator", ["euler", "euler_mobility", "pseudospectral", "pseudospectral_mobility"])
 def test_landau(tmp_path, integrator, dim):
     def make_config(use_cuda):
         return LANDAU.format(N=LANDAU_N[dim], steps=2000, extra=f'use_CUDA = {use_cuda}\nintegrator = "{integrator}"')
@@ -204,3 +205,126 @@ def test_zero_density_species(tmp_path, integrator):
     init, cpu, gpu = run_cpu_and_gpu(tmp_path, WERTHEIM_DIM, case.n_species, make_config)
     assert np.all(np.abs(gpu[1]) < 1e-30)
     check_agreement(init[[0, 2]], cpu[[0, 2]], gpu[[0, 2]])
+
+
+# density-dependent mobilities and interfacial coefficient
+
+MOBILITIES = {
+    "constant": '{ type = "constant", M = 1.0 }',
+    "linear": '{ type = "linear", D = 2e4 }',
+    "regularised": '{ type = "regularised", M = 2.0, rho_min = 5e-5 }',
+    "free_energy": '{ type = "free_energy", M = 1e6 }',
+}
+# the largest dt for which both integrators are stable with all the mobilities above and a constant k
+MOBILITY_DT = {"euler_mobility": 1e-6, "pseudospectral_mobility": 1e-5}
+
+
+@pytest.mark.parametrize("integrator", ["euler_mobility", "pseudospectral_mobility"])
+@pytest.mark.parametrize("mobility", list(MOBILITIES))
+def test_mobility(tmp_path, mobility, integrator):
+    """Density-dependent mobilities with a constant k. distance_scaling_factor != 1 checks the scaling of the
+    parameters of the mobilities"""
+    case = CASES["simple"]
+
+    def make_config(use_cuda):
+        return case.toml(
+            N=N_PER_DIM[WERTHEIM_DIM], steps=WERTHEIM_STEPS, dt=MOBILITY_DT[integrator], initial_density=case.rho,
+            use_CUDA=use_cuda, integrator=f'"{integrator}"', mobility=MOBILITIES[mobility], distance_scaling_factor=2.0,
+            pseudospectral="{ S = 5000.0 }",
+        )
+
+    check_agreement(*run_cpu_and_gpu(tmp_path, WERTHEIM_DIM, case.n_species, make_config))
+
+
+@pytest.mark.parametrize("dim", DIMS)
+def test_pseudospectral_mobility_dims(tmp_path, dim):
+    """The components of the fluxes of all the species are transformed together: check the layout in 1D, 2D and 3D,
+    with two species"""
+    case = CASES["saleh"]
+
+    def make_config(use_cuda):
+        return case.toml(
+            N=N_PER_DIM[dim], steps=2000, dt=1e-5, initial_density=case.rho, use_CUDA=use_cuda,
+            integrator='"pseudospectral_mobility"', mobility='{ type = "linear", D = 2e4 }',
+        )
+
+    check_agreement(*run_cpu_and_gpu(tmp_path, dim, case.n_species, make_config))
+
+
+def test_pseudospectral_mobility_dealiasing(tmp_path):
+    """pseudospectral.use_dealias must be honoured by the CUDA integrator too. It acts on the variable-mobility part of
+    the flux only, and it matters only if the high-k modes are populated: start from a rough configuration"""
+    case = CASES["simple"]
+    write_species(tmp_path / "init.dat", random_field(case, WERTHEIM_DIM, amplitude=0.9))
+
+    def make_config(use_cuda, dealias="true"):
+        return case.toml(
+            N=N_PER_DIM[WERTHEIM_DIM], steps=100, dt=1e-5, load_from=f'"{tmp_path / "init.dat"}"', use_CUDA=use_cuda,
+            integrator='"pseudospectral_mobility"', mobility='{ type = "linear", D = 2e4 }',
+            pseudospectral=f"{{ S = 5000.0, use_dealias = {dealias} }}",
+        )
+
+    init, cpu, gpu = run_cpu_and_gpu(tmp_path, WERTHEIM_DIM, case.n_species, make_config)
+    check_agreement(init, cpu, gpu)
+    run(tmp_path / "no_dealias", WERTHEIM_DIM, make_config("false", dealias="false"))
+    no_dealias = load_species(tmp_path / "no_dealias", "last_", case.n_species, WERTHEIM_DIM)
+    assert max_rel_diff(no_dealias, cpu) > 1000 * max_rel_diff(gpu, cpu)
+
+
+def variable_k_config(dim, integrator, dt, steps, mobility, use_cuda, extra=""):
+    return variable_k_base_config(dim, f"""
+steps = {steps}
+initial_density = 5e-5
+initial_A = 0.1
+use_CUDA = {use_cuda}
+mobility = {mobility}
+pseudospectral = {{ S = 5000.0 }}
+{extra}
+""", integrator=integrator, dt=dt)
+
+
+@pytest.mark.parametrize("dim", DIMS)
+@pytest.mark.parametrize("mobility", ["constant", "linear"])
+@pytest.mark.parametrize("integrator,dt", [("euler_mobility", 1e-5), ("pseudospectral_mobility", 1e-4)])
+def test_variable_k(tmp_path, integrator, dt, mobility, dim):
+    """interfacial.type = "wertheim". distance_scaling_factor != 1 checks the scaling of k on the GPU"""
+    def make_config(use_cuda):
+        return variable_k_config(dim, integrator, dt, 4000, MOBILITIES[mobility], use_cuda, "distance_scaling_factor = 2.0")
+
+    check_agreement(*run_cpu_and_gpu(tmp_path, dim, 1, make_config))
+
+
+def test_variable_k_large_dt(tmp_path):
+    """The GPU version of test_variable_k.test_semi_implicit_large_dt: with a dt 500 times larger than the one used by
+    euler_mobility the system phase separates, conserving mass and never increasing the free energy, and the GPU and
+    CPU trajectories agree. The two agree to the precision of the output until the spinodal instability sets in, which
+    amplifies the differences due to the single-precision chemical potential: they grow to ~4e-5 as max(rho) / <rho>
+    grows from 1 to 6, hence the larger tolerance"""
+    def make_config(use_cuda):
+        return variable_k_config(2, "pseudospectral_mobility", 5e-3, 4000, '{ type = "linear", D = 2865.0 }', use_cuda,
+                                 "print_every = 100")
+
+    init, cpu, gpu = run_cpu_and_gpu(tmp_path, 2, 1, make_config)
+    check_agreement(init, cpu, gpu, rtol=max(RTOL, 1e-4))
+    energy = read_energy(tmp_path / "gpu")
+    assert np.all(np.isfinite(energy))
+    np.testing.assert_allclose(energy[:, 2], energy[0, 2], rtol=1e-5)
+    assert np.all(np.diff(energy[:, 1]) <= 0.0)
+    assert gpu.min() > 0.0
+    assert gpu.max() > 5.0 * gpu.mean()  # the system has phase separated
+
+
+@pytest.mark.parametrize("config, message", [
+    (variable_k_config(1, "euler", 1e-5, 1, MOBILITIES["constant"], "true"), "constant interfacial coefficient"),
+    (variable_k_config(1, "pseudospectral", 1e-5, 1, MOBILITIES["constant"], "true"), "constant interfacial coefficient"),
+    (variable_k_config(1, "pseudospectral_mobility", 1e-5, 1, MOBILITIES["linear"], "true").replace(
+        "S = 5000.0", "S = 5000.0, use_gmres = true"), "use_gmres"),
+    (CASES["simple"].toml(N=16, steps=1, dt=1e-5, initial_density=[5e-5], use_CUDA="true",
+                          integrator='"euler_mobility"', mobility='{ type = "gel", phi_critical = 0.1, c_0 = 1.0, M_c = 1.0 }',
+                          landau="{ epsilon = 0.9 }"), "not supported in CUDA"),
+])
+def test_unsupported(tmp_path, config, message):
+    proc = run(tmp_path, 1, config, check=False)
+    assert proc.returncode != 0
+    assert message in proc.stdout + proc.stderr
+

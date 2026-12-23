@@ -30,7 +30,25 @@ __global__ void _compute_der_bulk_free_energy(field_type *rho, float *rho_der, i
 	rho_der[IND] = der_f_ref + der_f_bond;
 }
 
+// k = k0 / (1 + 4 M Delta rho), see SimpleWertheim::interfacial_coefficient. The density is converted to float only
+// after the product with 4 M Delta, which is of order one in the liquid
+__global__ void _compute_interfacial_coefficient(field_type *rho, float *k, float *k_der, int grid_size, float k_zero_density, field_type four_valence_delta) {
+	if(IND >= grid_size) return;
+
+	field_type rho_ind = rho[IND];
+	// the noise can make the density (slightly) negative: k is constant there, so that it is always finite
+	bool positive = rho_ind > (field_type) 0;
+	float factor = positive ? 1.f / (1.f + (float) (four_valence_delta * rho_ind)) : 1.f;
+	k[IND] = k_zero_density * factor;
+	k_der[IND] = positive ? -(float) four_valence_delta * k_zero_density * factor * factor : 0.f;
+}
+
 namespace ch {
+	void simple_wertheim_interfacial_coefficient(field_type *rho, float *k, float *k_der, int grid_size, double k_zero_density, double four_valence_delta) {
+		const int blocks = grid_size / BLOCK_SIZE + 1;
+		_compute_interfacial_coefficient<<<blocks, BLOCK_SIZE>>>(rho, k, k_der, grid_size, k_zero_density, four_valence_delta);
+	}
+
 	void simple_wertheim_mobility(field_type *rho, field_type *mobility, double M0, int grid_size, int valence, float two_valence_delta) {
 		const int blocks = grid_size / BLOCK_SIZE + 1;
 		_compute_mobility<<<blocks, BLOCK_SIZE>>>(rho, mobility, M0, grid_size, valence, two_valence_delta);

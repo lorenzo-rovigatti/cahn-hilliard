@@ -36,6 +36,7 @@ public:
 		return true;
 	}
 	void interfacial_coefficient(const MultiField<double> &rho, MultiField<double> &k, MultiField<double> &k_der) override;
+	void interfacial_coefficient(field_type *rho, float *k, float *k_der, int grid_size) override;
 
 	GET_NAME(Simple Wertheim free energy model)
 

@@ -9,6 +9,10 @@
 
 #include "IMobility.h"
 
+#ifndef NOCUDA
+#include "../CUDA/mobility/mobility_kernels.cuh"
+#endif
+
 #include <algorithm>
 
 namespace ch {
@@ -24,6 +28,13 @@ public:
     ~LinearMobility() {}
 
     void update_mobility() override {
+        if(this->_sim_state.use_CUDA) {
+#ifndef NOCUDA
+            linear_mobility_CUDA(this->_sim_state.CUDA_rho, this->_sim_state.CUDA_mobility, _D, this->_sim_state.rho.size());
+#endif
+            return;
+        }
+
         const int N_bins = this->_sim_state.rho.bins();
         #pragma omp parallel for schedule(static)
         for(int idx = 0; idx < N_bins; idx++) {

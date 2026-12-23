@@ -7,6 +7,15 @@
 
 #include "CUDAIntegrator.h"
 
+#include "../grid_utils.cuh"
+
+template<int dims>
+__global__ void _add_interfacial_potential_kernel(const field_type *rho, const float *k, const float *k_der, float *rho_der, int size, int grid_size, int bits, float dx) {
+    if(IND >= grid_size) return;
+
+    rho_der[IND] += _cell_interfacial_potential<dims>(size, bits, rho, k, k_der, IND, dx);
+}
+
 namespace ch {
 
 template<int dims>
@@ -29,6 +38,11 @@ CUDAIntegrator<dims>::CUDAIntegrator(SimulationState<dims> &sim_state,FreeEnergy
     CUDA_SAFE_CALL(cudaMalloc((void **) &sim_state.CUDA_mobility, this->_d_vec_size));
     this->_d_mobility = sim_state.CUDA_mobility;
 
+    if(model->has_variable_k()) {
+        CUDA_SAFE_CALL(cudaMalloc((void **) &this->_d_k, d_der_vec_size));
+        CUDA_SAFE_CALL(cudaMalloc((void **) &this->_d_k_der, d_der_vec_size));
+    }
+
     _CPU_GPU();
 }
 
@@ -37,6 +51,19 @@ CUDAIntegrator<dims>::~CUDAIntegrator() {
     CUDA_SAFE_CALL(cudaFree(this->_sim_state.CUDA_rho));
     CUDA_SAFE_CALL(cudaFree(this->_d_rho_der));
     CUDA_SAFE_CALL(cudaFree(this->_sim_state.CUDA_mobility));
+    if(_d_k != nullptr) {
+        CUDA_SAFE_CALL(cudaFree(_d_k));
+        CUDA_SAFE_CALL(cudaFree(_d_k_der));
+    }
+}
+
+template<int dims>
+void CUDAIntegrator<dims>::_add_variable_k_potential() {
+    this->_model->interfacial_coefficient(_d_rho, _d_k, _d_k_der, _grid_size);
+
+    const int bits = (int) std::round(std::log2(this->_N_per_dim));
+    const int blocks = _grid_size / BLOCK_SIZE + 1;
+    _add_interfacial_potential_kernel<dims><<<blocks, BLOCK_SIZE>>>(_d_rho, _d_k, _d_k_der, _d_rho_der, this->_N_bins, _grid_size, bits, this->_dx);
 }
 
 template<int dims>

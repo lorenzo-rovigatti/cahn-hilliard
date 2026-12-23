@@ -118,6 +118,10 @@ protected:
     bool _supports_nonconstant_mobility() const override {
         return true;
     }
+
+    bool _supports_variable_k() const override {
+        return true;
+    }
 };
 
 } /* namespace ch */

@@ -152,6 +152,8 @@ Each model encodes different thermodynamic behavior but provides the same interf
 5. **`BailoFiniteVolume<dims>`** ([src/integrators/BailoFiniteVolume.h](src/integrators/BailoFiniteVolume.h)): Finite volume scheme
    - Alternative discretization approach
 
+The CUDA versions live in [src/CUDA/integrators/](src/CUDA/integrators/) and derive from `CUDAIntegrator<dims>`, which owns the device copies of the density and of the mobility and, if the interfacial coefficient depends on the density, computes its contribution to the chemical potential (`_add_variable_k_potential()`): `EulerCUDA`, `EulerMobilityCUDA`, `PseudospectralCUDA` and `PseudospectralMobilityCUDA` (the latter without GMRES). The mobilities that do not depend on the free-energy model (`linear`, `regularised`) are computed on the GPU by [src/CUDA/mobility/mobility_kernels.cu](src/CUDA/mobility/mobility_kernels.cu).
+
 Integrators are selected at runtime via the `integrator` config option.
 
 ### 7. Mobility Models (Pluggable)

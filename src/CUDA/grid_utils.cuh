@@ -1,4 +1,21 @@
+#ifndef SRC_CUDA_GRID_UTILS_CUH_
+#define SRC_CUDA_GRID_UTILS_CUH_
+
 #include "../defs_CUDA.h"
+
+// index of the cell next to rel_idx along d (towards larger/smaller coordinates), with rel_idx the index of a cell
+// within the grid of a single species. Same layout and bit tricks as Grid::next() and Grid::prev() (see utils/Grid.h)
+__device__ inline int _grid_next(int rel_idx, int d, int bits, int mask) {
+    const int shift = d * bits;
+    const int c = (rel_idx >> shift) & mask;
+    return rel_idx + ((((c + 1) & mask) - c) << shift);
+}
+
+__device__ inline int _grid_prev(int rel_idx, int d, int bits, int mask) {
+    const int shift = d * bits;
+    const int c = (rel_idx >> shift) & mask;
+    return rel_idx + ((((c - 1) & mask) - c) << shift);
+}
 
 template<int dims> 
 __device__ void _fill_coords(int N, int bits, int coords[dims], int idx) {
@@ -158,3 +175,32 @@ __device__ float _cell_laplacian(int size, int N, int bits, number *field, int i
 
     return laplacian;
 }
+
+/// the device version of Grid::interfacial_potential(): -2 div(k grad(rho)) + k' |grad(rho)|^2, with k interpolated on
+/// the faces. idx is a global index (species * size + rel_idx). The differences of rho are computed in the precision
+/// of the field, and the rest in single precision
+template<int dims>
+__device__ float _cell_interfacial_potential(int size, int bits, const field_type *rho, const float *k, const float *k_der, int idx, float dx) {
+    const int base_idx = (idx >> (dims * bits)) * size;
+    const int rel_idx = idx - base_idx;
+    const int mask = (1 << bits) - 1;
+
+    const field_type rho_idx = rho[idx];
+    const float k_idx = k[idx];
+    float div = 0.f, grad_sqr = 0.f;
+    #pragma unroll
+    for(int d = 0; d < dims; d++) {
+        const int idx_n = base_idx + _grid_next(rel_idx, d, bits, mask);
+        const int idx_p = base_idx + _grid_prev(rel_idx, d, bits, mask);
+        const float grad_n = (float) (rho[idx_n] - rho_idx) / dx;
+        const float grad_p = (float) (rho_idx - rho[idx_p]) / dx;
+        const float k_n = 0.5f * (k_idx + k[idx_n]);
+        const float k_p = 0.5f * (k_idx + k[idx_p]);
+        div += (k_n * grad_n - k_p * grad_p) / dx;
+        grad_sqr += grad_n * grad_n + grad_p * grad_p;
+    }
+
+    return -2.f * div + 0.5f * k_der[idx] * grad_sqr;
+}
+
+#endif /* SRC_CUDA_GRID_UTILS_CUH_ */

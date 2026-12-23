@@ -77,6 +77,11 @@ public:
 		critical("this model does not support a density-dependent interfacial coefficient");
 	}
 
+	/// the same as above, on the GPU: rho, k and k_der are device arrays of grid_size elements
+	virtual void interfacial_coefficient(field_type *rho, float *k, float *k_der, int grid_size) {
+		critical("this model does not support a density-dependent interfacial coefficient in CUDA simulations");
+	}
+
 protected:
 	bool _variable_k = false;
 	double _user_to_internal;

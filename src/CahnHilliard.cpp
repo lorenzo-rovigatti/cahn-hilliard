@@ -20,6 +20,7 @@
 #include "CUDA/integrators/EulerCUDA.h"
 #include "CUDA/integrators/EulerMobilityCUDA.h"
 #include "CUDA/integrators/PseudospectralCUDA.h"
+#include "CUDA/integrators/PseudospectralMobilityCUDA.h"
 #endif
 
 #include <iostream>
@@ -230,7 +231,7 @@ CahnHilliard<dims>::CahnHilliard(SimulationState<dims> &sim_state, FreeEnergyMod
 	else if(user_integrator == "pseudospectral_mobility") {
 		if(sim_state.use_CUDA) {
 #ifndef NOCUDA
-			critical("Unsupported CUDA integrator {}", user_integrator);
+			integrator = std::make_unique<PseudospectralMobilityCUDA<dims>>(_sim_state, m, config);
 #endif
 		}
 		else {
