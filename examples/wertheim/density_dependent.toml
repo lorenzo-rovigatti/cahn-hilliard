@@ -1,0 +1,33 @@
+steps = 1e6
+print_every = 1e5
+print_trajectory_every = 1e6
+N = 64
+dt = 1e-1
+initial_density = 5e-5
+free_energy = "simple_wertheim"
+dx = 10
+#k = 1e6
+seed = 1234
+integrator = "pseudospectral_mobility"
+
+[pseudospectral]
+S = 5000.0
+
+[mobility]
+type = "linear"
+D = 2900
+
+[interfacial]
+type = "wertheim"
+bond_length = 25
+
+[wertheim]
+valence = 4
+B2 = 2190
+
+[wertheim.delta]
+T = 300
+deltaH = -42200
+deltaS = -119.1
+salt = 0.5
+sticky_size = 6
