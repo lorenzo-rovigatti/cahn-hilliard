@@ -121,7 +121,29 @@ __global__ void _psm_constant_k_update_kernel(cufftFieldComplex *rho_hat, cufftF
     rho_hat_copy[IND].y = rho.y / size;
 }
 
-// variable k, step 1: div(M grad(mu)), with the fluxes computed on the faces (the same discretisation as euler_mobility)
+// face fluxes with a constant k: adds -2 k laplacian(rho) to the bulk chemical potential. As in
+// _cell_interfacial_potential, the differences of rho are computed in the precision of the field
+template<int dims>
+__global__ void _psm_constant_k_potential_kernel(const field_type *rho, float *rho_der, int size, int grid_size, int bits, float dx) {
+    if(IND >= grid_size) return;
+
+    const int base_idx = (IND >> (dims * bits)) * size;
+    const int rel_idx = IND - base_idx;
+    const int mask = (1 << bits) - 1;
+
+    const field_type rho_idx = rho[IND];
+    float lap = 0.f;
+    #pragma unroll
+    for(int d = 0; d < dims; d++) {
+        const int idx_n = base_idx + _grid_next(rel_idx, d, bits, mask);
+        const int idx_p = base_idx + _grid_prev(rel_idx, d, bits, mask);
+        lap += (float) ((rho[idx_n] - rho_idx) - (rho_idx - rho[idx_p]));
+    }
+
+    rho_der[IND] -= 2.f * c_psm_k_laplacian[IND / size] * lap / (dx * dx);
+}
+
+// face fluxes (variable k, or constant k with pseudospectral.face_fluxes = true), step 1: div(M grad(mu)), with the fluxes computed on the faces (the same discretisation as euler_mobility)
 template<int dims>
 __global__ void _psm_face_divergence_kernel(const float *mu, const field_type *mobility, float *div, int size, int grid_size, int bits, float dx) {
     if(IND >= grid_size) return;
@@ -145,9 +167,10 @@ __global__ void _psm_face_divergence_kernel(const float *mu, const field_type *m
     div[IND] = res / (dx * dx);
 }
 
-// variable k, step 2: (1 + dt [M0 S q^2 + 2 max(k M) q^4]) (rho' - rho) = dt div(J). The q = 0 mode of div(J) vanishes
-// exactly, but its single-precision transform does not: it is left out, so that the mass is conserved
-__global__ void _psm_variable_k_update_kernel(cufftFieldComplex *rho_hat, cufftFieldComplex *rho_hat_copy, const cufftComplex *div_hat, const float *sqr_wave_vectors, const double *maxima, float dt, float S, int hat_grid_size, int hat_vector_size, int N_species, int size) {
+// face fluxes, step 2: (1 + dt [M0 S q^2 + 2 max(k M) q^4]) (rho' - rho) = dt div(J), where max(k M) = k M0 if k is
+// constant. The q = 0 mode of div(J) vanishes exactly, but its single-precision transform does not: it is left out, so
+// that the mass is conserved
+__global__ void _psm_face_fluxes_update_kernel(cufftFieldComplex *rho_hat, cufftFieldComplex *rho_hat_copy, const cufftComplex *div_hat, const float *sqr_wave_vectors, const double *maxima, bool variable_k, float dt, float S, int hat_grid_size, int hat_vector_size, int N_species, int size) {
     if(IND >= hat_vector_size) return;
 
     const int h = IND % hat_grid_size;
@@ -157,7 +180,7 @@ __global__ void _psm_variable_k_update_kernel(cufftFieldComplex *rho_hat, cufftF
     if(h != 0) {
         const float q2 = sqr_wave_vectors[h];
         const float M0 = (float) maxima[species];
-        const float kM_max = (float) maxima[N_species + species];
+        const float kM_max = variable_k ? (float) maxima[N_species + species] : c_psm_k_laplacian[species] * M0;
         const float coeff = dt / (1.f + dt * (M0 * S * q2 + 2.f * kM_max * q2 * q2));
         const cufftComplex div = div_hat[IND];
         rho.x += coeff * div.x;
@@ -187,8 +210,12 @@ PseudospectralMobilityCUDA<dims>::PseudospectralMobilityCUDA(SimulationState<dim
     if(this->template _config_optional_value<bool>(config, "pseudospectral.single_precision_inverse_fft", false)) {
         this->warning("pseudospectral.single_precision_inverse_fft is not supported by this integrator and will be ignored");
     }
-    if(variable_k && _use_dealias) {
-        this->warning("pseudospectral.use_dealias is ignored if the interfacial coefficient depends on the density");
+    _face_fluxes = variable_k || this->template _config_optional_value<bool>(config, "pseudospectral.face_fluxes", false);
+    if(variable_k) {
+        this->info("The interfacial coefficient depends on the density: the fluxes are computed on the faces of the cells");
+    }
+    if(_face_fluxes && _use_dealias) {
+        this->warning("pseudospectral.use_dealias is ignored if the fluxes are computed on the faces of the cells");
         _use_dealias = false;
     }
 
@@ -210,7 +237,7 @@ PseudospectralMobilityCUDA<dims>::PseudospectralMobilityCUDA(SimulationState<dim
 
     // the arrays in Fourier space are of size _hat_grid_size, and are indexed with IND % _hat_grid_size
     std::vector<float> sqr_wave_vectors(_hat_grid_size);
-    if(variable_k) {
+    if(_face_fluxes) {
         // eigenvalues of minus the finite-difference laplacian
         for(int h = 0; h < _hat_grid_size; h++) {
             double q2 = 0.0;
@@ -286,8 +313,8 @@ void PseudospectralMobilityCUDA<dims>::_compute_maxima() {
 
 template<int dims>
 void PseudospectralMobilityCUDA<dims>::evolve() {
-    if(this->_model->has_variable_k()) {
-        _evolve_variable_k();
+    if(_face_fluxes) {
+        _evolve_face_fluxes();
     }
     else {
         _evolve_constant_k();
@@ -322,18 +349,25 @@ void PseudospectralMobilityCUDA<dims>::_evolve_constant_k() {
 }
 
 template<int dims>
-void PseudospectralMobilityCUDA<dims>::_evolve_variable_k() {
-    // the full chemical potential, which also leaves k(rho) in _d_k, needed by the maxima
+void PseudospectralMobilityCUDA<dims>::_evolve_face_fluxes() {
+    const bool variable_k = this->_model->has_variable_k();
+    const int bits = (int) std::round(std::log2(this->_N_per_dim));
+
+    // the full chemical potential, which also leaves k(rho) in _d_k (if k is variable), needed by the maxima
     this->_model->der_bulk_free_energy(this->_d_rho, this->_d_rho_der, this->_grid_size);
-    this->_add_variable_k_potential();
+    if(variable_k) {
+        this->_add_variable_k_potential();
+    }
+    else {
+        _psm_constant_k_potential_kernel<dims><<<this->_grid_size / BLOCK_SIZE + 1, BLOCK_SIZE>>>(this->_d_rho, this->_d_rho_der, this->_N_bins, this->_grid_size, bits, this->_dx);
+    }
     _compute_maxima();
 
-    const int bits = (int) std::round(std::log2(this->_N_per_dim));
     _psm_face_divergence_kernel<dims><<<this->_grid_size / BLOCK_SIZE + 1, BLOCK_SIZE>>>(this->_d_rho_der, this->_d_mobility, _d_div, this->_N_bins, this->_grid_size, bits, this->_dx);
     CUFFT_CALL(cufftExecR2C(_f_der_plan, _d_div, _d_f_der_hat));
 
     const int hat_blocks = _hat_vector_size / BLOCK_SIZE + 1;
-    _psm_variable_k_update_kernel<<<hat_blocks, BLOCK_SIZE>>>(_d_rho_hat, _d_rho_hat_copy, _d_f_der_hat, _d_sqr_wave_vectors, _d_maxima, this->_dt, _S, _hat_grid_size, _hat_vector_size, this->_model->N_species(), this->_N_bins);
+    _psm_face_fluxes_update_kernel<<<hat_blocks, BLOCK_SIZE>>>(_d_rho_hat, _d_rho_hat_copy, _d_f_der_hat, _d_sqr_wave_vectors, _d_maxima, variable_k, this->_dt, _S, _hat_grid_size, _hat_vector_size, this->_model->N_species(), this->_N_bins);
 }
 
 template class PseudospectralMobilityCUDA<1>;

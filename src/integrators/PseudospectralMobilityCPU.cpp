@@ -139,16 +139,21 @@ PseudospectralMobilityCPU<dims>::PseudospectralMobilityCPU(SimulationState<dims>
 
     _use_gmres = this->template _config_optional_value<bool>(config, "pseudospectral.use_gmres", false);
 
-    if(model->has_variable_k()) {
+    // with a density-dependent k the fluxes are always computed on the faces of the cells
+    _face_fluxes = model->has_variable_k() || this->template _config_optional_value<bool>(config, "pseudospectral.face_fluxes", false);
+
+    if(_face_fluxes) {
         if(_use_gmres) {
-            this->critical("pseudospectral.use_gmres is not compatible with a density-dependent interfacial coefficient");
+            this->critical(model->has_variable_k() ? "pseudospectral.use_gmres is not compatible with a density-dependent interfacial coefficient" : "pseudospectral.use_gmres is not compatible with pseudospectral.face_fluxes");
         }
         if(use_dealias) {
-            this->warning("pseudospectral.use_dealias is ignored if the interfacial coefficient depends on the density");
+            this->warning("pseudospectral.use_dealias is ignored if the fluxes are computed on the faces of the cells");
         }
 
-        _k = MultiField<double>(this->_N_bins, this->_N_species);
-        _k_der = MultiField<double>(this->_N_bins, this->_N_species);
+        if(model->has_variable_k()) {
+            _k = MultiField<double>(this->_N_bins, this->_N_species);
+            _k_der = MultiField<double>(this->_N_bins, this->_N_species);
+        }
         _face_flux = MultiField<Gradient<dims>>(this->_N_bins, this->_N_species);
 
         std::vector<double> fd_k2(_hat_grid_size, 0.0);
@@ -178,8 +183,8 @@ PseudospectralMobilityCPU<dims>::~PseudospectralMobilityCPU() {
 
 template<int dims>
 void PseudospectralMobilityCPU<dims>::evolve() {
-    if(this->_model->has_variable_k()) {
-        _evolve_variable_k();
+    if(_face_fluxes) {
+        _evolve_face_fluxes();
     }
     else if(!_use_gmres) {
         _evolve_simple();
@@ -368,16 +373,24 @@ void PseudospectralMobilityCPU<dims>::_evolve_full() {
 }
 
 template<int dims>
-void PseudospectralMobilityCPU<dims>::_evolve_variable_k() {
+void PseudospectralMobilityCPU<dims>::_evolve_face_fluxes() {
     _compute_M0_species();
+    const bool variable_k = this->_model->has_variable_k();
 
     // 1) full chemical potential in real space, stored in f_der
     this->_model->der_bulk_free_energy(this->_rho, f_der);
-    this->_model->interfacial_coefficient(this->_rho, _k, _k_der);
+    if(variable_k) {
+        this->_model->interfacial_coefficient(this->_rho, _k, _k_der);
+    }
     #pragma omp parallel for schedule(static)
     for(int idx = 0; idx < this->_N_bins; idx++) {
         for(int s = 0; s < this->_N_species; s++) {
-            f_der(idx, s) += this->_grid.interfacial_potential(this->_rho, _k, _k_der, s, idx);
+            if(variable_k) {
+                f_der(idx, s) += this->_grid.interfacial_potential(this->_rho, _k, _k_der, s, idx);
+            }
+            else {
+                f_der(idx, s) -= 2.0 * this->_k_laplacian[s] * this->_grid.laplacian(this->_rho, s, idx);
+            }
         }
     }
 
@@ -404,10 +417,14 @@ void PseudospectralMobilityCPU<dims>::_evolve_variable_k() {
 
     // 4) stabilised update
     for(int s = 0; s < this->_N_species; s++) {
-        double kM_max = 0.0;
-        #pragma omp parallel for schedule(static) reduction(max:kM_max)
-        for(int idx = 0; idx < this->_N_bins; idx++) {
-            kM_max = std::max(kM_max, _k(idx, s) * this->_sim_state.mobility(idx, s));
+        // with a constant k, max(k M) = k M0
+        double kM_max = this->_k_laplacian[s] * M0_species[s];
+        if(variable_k) {
+            kM_max = 0.0;
+            #pragma omp parallel for schedule(static) reduction(max:kM_max)
+            for(int idx = 0; idx < this->_N_bins; idx++) {
+                kM_max = std::max(kM_max, _k(idx, s) * this->_sim_state.mobility(idx, s));
+            }
         }
 
         #pragma omp parallel for schedule(static)

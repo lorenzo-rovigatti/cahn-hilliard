@@ -20,8 +20,9 @@ namespace ch {
  *
  *  - constant k: the variable-mobility part of the flux, (M - M0) grad(mu), is computed with spectral derivatives and
  *    the rest is treated semi-implicitly with the reference mobility M0 = max(M);
- *  - density-dependent k: the flux M grad(mu) is computed on the faces of the cells (as in euler_mobility), and the
- *    stabilising operator 1 + dt [M0 S q^2 + 2 max(k M) q^4] is inverted in Fourier space.
+ *  - density-dependent k, or constant k with pseudospectral.face_fluxes = true: the flux M grad(mu) is computed on the
+ *    faces of the cells (as in euler_mobility), and the stabilising operator 1 + dt [M0 S q^2 + 2 max(k M) q^4] is
+ *    inverted in Fourier space.
  *
  * As in the other CUDA integrators, the chemical potential and the fluxes are computed in single precision, while
  * rho_hat, which carries the state of the simulation, and the real-space density are double (unless CUDA_FIELD_FLOAT is
@@ -48,19 +49,22 @@ private:
     int _hat_vector_size = 0;
     float _S = 0.f;
     bool _use_dealias = false;
+    /// true if the fluxes are computed on the faces of the cells: always if k depends on the density, optional
+    /// (pseudospectral.face_fluxes) otherwise
+    bool _face_fluxes = false;
 
     cufftFieldComplex *_d_rho_hat = nullptr, *_d_rho_hat_copy = nullptr;
-    /// transform of the bulk chemical potential (constant k) or of the divergence of the fluxes (variable k)
+    /// transform of the bulk chemical potential (spectral fluxes) or of the divergence of the fluxes (face fluxes)
     cufftComplex *_d_f_der_hat = nullptr;
-    /// dims vector fields (grad mu and then the fluxes) in real and Fourier space, used only if k is constant
+    /// dims vector fields (grad mu and then the fluxes) in real and Fourier space, used only with spectral fluxes
     float *_d_vec = nullptr;
     cufftComplex *_d_vec_hat = nullptr;
-    /// divergence of the fluxes, used only if k depends on the density
+    /// divergence of the fluxes, used only with face fluxes
     float *_d_div = nullptr;
 
-    /// q^2 of the spectral (constant k) or of the finite-difference (variable k) laplacian, of size _hat_grid_size
+    /// q^2 of the spectral or (with face fluxes) of the finite-difference laplacian, of size _hat_grid_size
     float *_d_sqr_wave_vectors = nullptr;
-    /// the dims components of the wave vectors, used only if k is constant
+    /// the dims components of the wave vectors, used only with spectral fluxes
     float *_d_wave_vectors = nullptr;
     float *_d_dealiaser = nullptr;
     /// max(M) and max(k M) of each species
@@ -70,7 +74,7 @@ private:
 
     void _compute_maxima();
     void _evolve_constant_k();
-    void _evolve_variable_k();
+    void _evolve_face_fluxes();
 };
 
 } /* namespace ch */

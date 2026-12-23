@@ -271,6 +271,36 @@ def test_pseudospectral_mobility_dealiasing(tmp_path):
     assert max_rel_diff(no_dealias, cpu) > 1000 * max_rel_diff(gpu, cpu)
 
 
+@pytest.mark.parametrize("mobility", list(MOBILITIES))
+def test_face_fluxes(tmp_path, mobility):
+    """pseudospectral.face_fluxes = true with a constant k"""
+    case = CASES["simple"]
+
+    def make_config(use_cuda):
+        return case.toml(
+            N=N_PER_DIM[WERTHEIM_DIM], steps=WERTHEIM_STEPS, dt=1e-5, initial_density=case.rho, use_CUDA=use_cuda,
+            integrator='"pseudospectral_mobility"', mobility=MOBILITIES[mobility], distance_scaling_factor=2.0,
+            pseudospectral="{ S = 5000.0, face_fluxes = true }",
+        )
+
+    check_agreement(*run_cpu_and_gpu(tmp_path, WERTHEIM_DIM, case.n_species, make_config))
+
+
+@pytest.mark.parametrize("dim", DIMS)
+def test_face_fluxes_dims(tmp_path, dim):
+    """pseudospectral.face_fluxes = true with two species, in 1D, 2D and 3D"""
+    case = CASES["saleh"]
+
+    def make_config(use_cuda):
+        return case.toml(
+            N=N_PER_DIM[dim], steps=2000, dt=1e-5, initial_density=case.rho, use_CUDA=use_cuda,
+            integrator='"pseudospectral_mobility"', mobility='{ type = "linear", D = 2e4 }',
+            pseudospectral="{ face_fluxes = true }",
+        )
+
+    check_agreement(*run_cpu_and_gpu(tmp_path, dim, case.n_species, make_config))
+
+
 def variable_k_config(dim, integrator, dt, steps, mobility, use_cuda, extra=""):
     return variable_k_base_config(dim, f"""
 steps = {steps}
