@@ -32,7 +32,7 @@ $$
 
 Hence $k$ is a property of the homogeneous fluid and in general depends on $\rho$. Thermodynamics does not prescribe its functional form: with a gradient term of this form, stability only requires $k \geq 0$. In particular, a $1/\rho$ dependence does not follow from the ideal-gas term $\rho \ln \rho$: for an ideal gas of point particles $c = 0$, and therefore $k = 0$.
 
-## 2. Where 1/ρ comes from: ideal connected objects
+## 2. Where 1/$\rho$ comes from: ideal connected objects
 
 Consider an ideal gas of objects made of $n$ connected monomers, with $\rho$ the density of monomers. Only monomers of the same object are correlated, so $S(q) = n P(q)$, where $P(q) \simeq 1 - q^2 R_g^2 / 3$ is the form factor. Equation (1) then gives
 
@@ -91,7 +91,7 @@ $$
 
 Its limits are:
 
-| Regime | Value of βk | Interpretation |
+| Regime | Value of $\beta k$ | Interpretation |
 | --- | --- | --- |
 | $4 M \Delta \rho \ll 1$ | $b^2 M^2 \Delta / 12$ | Equation (2) for isolated bonded pairs, whose total bonding volume is $M^2 \Delta$ |
 | $4 M \Delta \rho \gg 1$ | $b^2 M / (48 \rho)$ | Fully bonded network; for $M = 2$ it is the $b^2 / (24 \rho)$ of long chains |
@@ -116,7 +116,7 @@ $$
 
 ## 5. Assumptions and limitations
 
-- **Bonding only.** Excluded volume adds a contribution to equation (2) that is usually negative. For hard spheres of diameter $\sigma$ at low density it is $-\pi \sigma^5 / 15$. This is not always negligible: hard spheres with $B_2 = 2190$ nm³ have $\sigma \simeq 10$ nm, which gives about $-2 \times 10^4$ nm⁵, against $5 \times 10^4$ nm⁵ from equation (4) in the liquid of `examples/wertheim/simple.toml` with $b = 15$ nm. Soft, open particles such as DNA nanostars need not follow the hard-sphere estimate.
+- **Bonding only.** Excluded volume adds a contribution to equation (2) that is usually negative. For hard spheres of diameter $\sigma$ at low density it is $-\pi \sigma^5 / 15$. This is not always negligible: hard spheres with $B_2 = 2190$ nm³ have $\sigma \simeq 10$ nm, which gives about $-2 \times 10^4$ nm$^5$, against $5 \times 10^4$ nm$^5$ from equation (4) in the liquid of `examples/wertheim/simple.toml` with $b = 15$ nm. Soft, open particles such as DNA nanostars need not follow the hard-sphere estimate.
 - **No loops**, as in the bulk theory.
 - **Uncorrelated bond directions.** Correlations between the bonds of a particle change the distances beyond the first neighbours, and hence the numerical prefactor.
 - **Slowly varying density.** The gradient expansion requires $\xi \gg b$. Features of the profile sharper than $b$ are not physically meaningful, even if they are well resolved numerically.
